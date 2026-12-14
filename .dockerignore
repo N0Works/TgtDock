@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!LICENSE
+!LICENSES/*.txt
+!THIRD_PARTY_NOTICES.md
+!Cargo.*
+!src/**
+!docker/**
+!web/index.html
+!web/*.json
+!web/src/**
+!web/public/guide/*.png

@@ -1,0 +1,275 @@
+--- a/usr/iscsi/iscsid.c
++++ b/usr/iscsi/iscsid.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-13 UTC: login ACLs and session limits. GPL-2.0-only. */
+@@ -567 +567 @@
+-		if (ip_acl(conn->tid, conn) && iqn_acl(conn->tid, conn)) {
++		if (ip_acl(conn->tid, conn) || iqn_acl(conn->tid, conn)) {
+@@ -618,2 +618,9 @@
+ 		if (!conn->session) {
++			/* TgtDock: admit at most one independent session per disk. */
++			struct iscsi_target *target = target_find_by_id(conn->tid);
++			if (!target || !list_empty(&target->sessions_list)) {
++				class = ISCSI_STATUS_CLS_TARGET_ERR;
++				detail = ISCSI_LOGIN_STATUS_NO_RESOURCES;
++				goto fail;
++			}
+ 			ret = session_create(conn);
+--- a/usr/iscsi/target.c
++++ b/usr/iscsi/target.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-13 UTC: discovery ACLs. GPL-2.0-only. */
+@@ -349 +349 @@
+-		if (ip_acl(target->tid, conn) && iqn_acl(target->tid, conn))
++		if (ip_acl(target->tid, conn) || iqn_acl(target->tid, conn))
+--- a/usr/tgtadm.c
++++ b/usr/tgtadm.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-13 UTC: read CHAP secrets from stdin. GPL-2.0-only. */
+@@ -586,3 +586,10 @@
+ 		case 'p':
+-			password = optarg;
++			/* TgtDock: read one secret from a pipe, never argv. */
++			{
++				static char secret[64];
++				if (strcmp(optarg, "-") || !fgets(secret, sizeof(secret), stdin))
++					return 1;
++				secret[strcspn(secret, "\r\n")] = '\0';
++				password = secret;
++			}
+ 			break;
+--- a/usr/bs_rdwr.c
++++ b/usr/bs_rdwr.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-14 UTC: split storage, tracking and handoff. GPL-2.0-only. */
+@@ -42,0 +43 @@
++#include "td_dirty.h"
+@@ -55,3 +56,8 @@
+-	/* The file that bs_rdwr_create() opened, and its size */
+-	int fd;
+-	uint64_t size;
++	struct td_piece *parts;
++	unsigned loaded;
++	char stage[33];
++	_Atomic unsigned count;
++	_Atomic uint64_t size;
++	bool split;
++	int gate, armed;
++	pthread_mutex_t handoff;
+@@ -64,0 +69,3 @@
++#include "td_parts.h"
++#include "td_gate.h"
++
+@@ -76 +83 @@
+-	int fd = bs_rdwr_priv(lu)->fd;
++	struct bs_rdwr_info *rdwr = bs_rdwr_priv(lu);
+@@ -90 +97 @@
+-		end = lseek(fd, offset, SEEK_HOLE);
++		end = td_seek(rdwr, offset, SEEK_HOLE);
+@@ -94 +101 @@
+-			end = lseek(fd, offset, SEEK_DATA);
++			end = td_seek(rdwr, offset, SEEK_DATA);
+@@ -99 +106 @@
+-		if (end < 0) {
++		if (end <= offset) {
+@@ -131 +138 @@
+-	int fd = bs_rdwr_priv(cmd->dev)->fd;
++	struct bs_rdwr_info *rdwr = bs_rdwr_priv(cmd->dev);
+@@ -136 +143 @@
+-	uint32_t tl     = cmd->tl;
++	uint64_t tl     = cmd->tl;
+@@ -140 +147 @@
+-	const char *write_buf = NULL;
++	char *write_buf = NULL;
+@@ -141,0 +149,4 @@
++	if (td_resume(cmd->dev)) {
++		set_medium_error(cmd);
++		return;
++	}
+@@ -157 +168 @@
+-		ret = pread(fd, tmpbuf, length, offset);
++		ret = td_io(rdwr, TD_READ, tmpbuf, offset, length);
+@@ -192 +203 @@
+-		ret = pread(fd, tmpbuf, length, offset);
++		ret = td_io(rdwr, TD_READ, tmpbuf, offset, length);
+@@ -222,2 +233 @@
+-			posix_fadvise(fd, offset, length,
+-				      POSIX_FADV_NOREUSE);
++			td_io(rdwr, TD_NOREUSE, NULL, offset, length);
+@@ -238 +248 @@
+-			ret = fdatasync(fd);
++			ret = td_io(rdwr, TD_SYNC, NULL, 0, rdwr->size);
+@@ -254,2 +264 @@
+-		ret = pwrite(fd, write_buf, length,
+-			       offset);
++		ret = td_io(rdwr, TD_WRITE, write_buf, offset, length);
+@@ -271 +280 @@
+-				ret = fdatasync(fd);
++				ret = td_io(rdwr, TD_SYNC, NULL, offset, length);
+@@ -279,2 +288 @@
+-			posix_fadvise(fd, offset, length,
+-				      POSIX_FADV_NOREUSE);
++			td_io(rdwr, TD_NOREUSE, NULL, offset, length);
+@@ -288 +296 @@
+-			ret = unmap_file_region(fd, offset, tl);
++			ret = td_io(rdwr, TD_UNMAP, NULL, offset, tl);
+@@ -312,2 +320,2 @@
+-			ret = pwrite(fd, tmpbuf, blocksize, offset);
+-			if (ret != blocksize)
++			ret = td_io(rdwr, TD_WRITE, tmpbuf, offset, blocksize);
++			if (ret != blocksize) {
+@@ -314,0 +323,2 @@
++				break;
++			}
+@@ -325,2 +335 @@
+-		ret = pread(fd, scsi_get_in_buffer(cmd), length,
+-			      offset);
++		ret = td_io(rdwr, TD_READ, scsi_get_in_buffer(cmd), offset, length);
+@@ -332,2 +341 @@
+-			posix_fadvise(fd, offset, length,
+-				      POSIX_FADV_NOREUSE);
++			td_io(rdwr, TD_NOREUSE, NULL, offset, length);
+@@ -338,2 +346 @@
+-		ret = posix_fadvise(fd, offset, cmd->tl,
+-				POSIX_FADV_WILLNEED);
++		ret = td_io(rdwr, TD_WILLNEED, NULL, offset, cmd->tl);
+@@ -357 +364 @@
+-		ret = pread(fd, tmpbuf, length, offset);
++		ret = td_io(rdwr, TD_READ, tmpbuf, offset, length);
+@@ -367,2 +374 @@
+-			posix_fadvise(fd, offset, length,
+-				      POSIX_FADV_NOREUSE);
++			td_io(rdwr, TD_NOREUSE, NULL, offset, length);
+@@ -387,0 +394,4 @@
++			if (offset > (rdwr->size >> cmd->dev->logical_blk_shift)) {
++				set_medium_error(cmd);
++				break;
++			}
+@@ -394 +404 @@
+-				if (unmap_file_region(fd, offset, tl) != 0) {
++				if (td_io(rdwr, TD_UNMAP, NULL, offset, tl) != 0) {
+@@ -397 +407 @@
+-						" length:%d\n",
++						" length:%" PRIu64 "\n",
+@@ -425,0 +436 @@
++	struct bs_rdwr_info *rdwr = (struct bs_rdwr_info *)bsd->priv;
+@@ -432,6 +443,12 @@
+-	rdwr_fd = backed_file_open(bsd->path, O_RDWR|O_LARGEFILE|lu->bsoflags,
+-				   &rdwr_size, &physical_blk_size);
+-	/* If we get access denied, try opening the file in readonly mode */
+-	if (rdwr_fd == -1 && (errno == EACCES || errno == EROFS)) {
+-		rdwr_fd = backed_file_open(bsd->path,
+-					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
++	rdwr->split = bsd->path && !strncmp(bsd->path, "/tmp/tgtdock/", 13);
++	if (rdwr->split) {
++		if (td_manifest(rdwr, bsd->path)) {
++			td_release(rdwr);
++			return TGTADM_INVALID_REQUEST;
++		}
++		physical_blk_size = 4096;
++	} else {
++		rdwr->parts = calloc(1, sizeof(*rdwr->parts));
++		if (!rdwr->parts)
++			return TGTADM_INVALID_REQUEST;
++		rdwr_fd = backed_file_open(bsd->path, O_RDWR|O_LARGEFILE|lu->bsoflags,
+@@ -439 +456,10 @@
+-		writable = false;
++		if (rdwr_fd == -1 && (errno == EACCES || errno == EROFS)) {
++			rdwr_fd = backed_file_open(bsd->path,
++						   O_RDONLY|O_LARGEFILE|lu->bsoflags,
++						   &rdwr_size, &physical_blk_size);
++			writable = false;
++		}
++		if (rdwr_fd < 0 || td_attach(rdwr, rdwr_fd, bsd->path, rdwr_size)) {
++			td_release(rdwr);
++			return TGTADM_INVALID_REQUEST;
++		}
+@@ -441,2 +466,0 @@
+-	if (rdwr_fd < 0)
+-		return TGTADM_INVALID_REQUEST;
+@@ -443,0 +468,6 @@
++	rdwr->gate = -1;
++	rdwr->armed = 0;
++	if (pthread_mutex_init(&rdwr->handoff, NULL)) {
++		td_release(rdwr);
++		return TGTADM_INVALID_REQUEST;
++	}
+@@ -446 +476,2 @@
+-		close(rdwr_fd);
++		pthread_mutex_destroy(&rdwr->handoff);
++		td_release(rdwr);
+@@ -450,3 +481,4 @@
+-	((struct bs_rdwr_info *)bsd->priv)->fd = rdwr_fd;
+-	((struct bs_rdwr_info *)bsd->priv)->size = rdwr_size;
+-	oinfo->size = rdwr_size;
++	rdwr->count = rdwr->loaded;
++	rdwr->size = rdwr->parts[rdwr->loaded - 1].end;
++	td_tracking(rdwr, 1);
++	oinfo->size = rdwr->size;
+@@ -462 +492 @@
+-	close(((struct bs_rdwr_info *)bsd->priv)->fd);
++	struct bs_rdwr_info *rdwr = (struct bs_rdwr_info *)bsd->priv;
+@@ -463,0 +494,4 @@
++	if (rdwr->gate >= 0)
++		close(rdwr->gate);
++	pthread_mutex_destroy(&rdwr->handoff);
++	td_release(rdwr);
+--- a/usr/tgtd.h
++++ b/usr/tgtd.h
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-14 UTC: LUN management hooks. GPL-2.0-only. */
+@@ -438,2 +438,5 @@
+ extern tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force);
++extern tgtadm_err td_arm(struct scsi_lu *lu, const char *token);
++extern int td_login(struct scsi_lu *lu);
++extern tgtadm_err td_grow(struct scsi_lu *lu, const char *operation);
+ extern tgtadm_err tgt_device_update(int tid, uint64_t dev_id, char *name);
+--- a/usr/target.h
++++ b/usr/target.h
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-14 UTC: target revision. GPL-2.0-only. */
+@@ -26 +26,2 @@
+-	int tid;
++	int tid;
++	uint64_t td_revision;
+--- a/usr/target.c
++++ b/usr/target.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-14 UTC: login, maintenance and online growth. GPL-2.0-only. */
+@@ -342 +342,8 @@
+-	INIT_LIST_HEAD(&itn->cmd_list);
++	INIT_LIST_HEAD(&itn->cmd_list);
++	list_for_each_entry(lu, &target->device_list, device_siblings) {
++		if (td_login(lu))
++			goto out;
++	}
++	/* Detect even a complete login/logout between idle observations. */
++	static uint64_t revision;
++	target->td_revision = ++revision;
+@@ -1026 +1033,17 @@
+-	if (lu->dev_type_template.lu_config)
++	if (params && !strncmp(params, "targetOps td_grow=", 18)) {
++		uint64_t old = lu->size;
++		struct it_nexus_lu_info *it;
++		adm_err = td_grow(lu, params + 18);
++		if (!adm_err && lu->size > old) {
++			list_for_each_entry(it, &lu->lu_itl_info_list, lu_itl_info_siblings)
++				ua_sense_add(it, 0x2a09); /* CAPACITY DATA HAS CHANGED */
++		}
++		return adm_err;
++	}
++	if (params && !strncmp(params, "targetOps td_gate=", 18)) {
++		if (!list_empty(&target->it_nexus_list) || lu_cmd_active(lu))
++			return TGTADM_LUN_ACTIVE;
++		return td_arm(lu, params + 18);
++	}
++
++	if (lu->dev_type_template.lu_config)
+@@ -2080 +2093,2 @@
+-		concat_printf(b, _TAB1 "I_T nexus information:\n");
++		concat_printf(b, _TAB1 "Session revision: %" PRIu64 "\n", target->td_revision);
++		concat_printf(b, _TAB1 "I_T nexus information:\n");
+@@ -2098,0 +2123 @@
++				_TAB3 "LUN %" PRIu64 " bytes: %" PRIu64 "\n"
+@@ -2113,0 +2139 @@
++				lu->lun, lu->size,

@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Linux management service
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --component rustfmt,clippy
+          cargo +1.91.1 fmt --all -- --check
+          cargo +1.91.1 test --locked
+          cargo +1.91.1 clippy --all-targets --locked -- -D warnings
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test and build the dashboard
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test test/*.test.mjs
+          npm run build
+      - name: Check template defaults
+        run: |
+          python3 - <<'PY'
+          from xml.etree import ElementTree
+          template = ElementTree.parse('unraid/my-tgtdock.xml')
+          assert template.findtext('Network') == 'host'
+          assert template.findtext('Privileged') == 'false'
+          assert '--cap-drop=ALL' in template.findtext('ExtraParams').split()
+          code = template.find("Config[@Target='SETUP_CODE']")
+          assert code.get('Mask') == 'true' and not code.get('Default') and not code.text
+          PY
+
+  windows-helper:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test discovery and logout with mocks
+        shell: pwsh
+        run: ./windows/test.ps1
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test TGT and the API on isolated loopback
+        run: |
+          docker build --target engine-test -t tgtdock:engine-test .
+          docker run --rm --network=none --cap-drop=ALL tgtdock:engine-test
+          docker build --target api-test -t tgtdock:api-test .
+          docker run --rm --network=none --cap-drop=ALL \
+            --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=96m tgtdock:api-test
+      - name: Build the runtime without publishing it
+        run: docker build -t tgtdock:ci .

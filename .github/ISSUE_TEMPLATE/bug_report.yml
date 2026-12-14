@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem with disposable test data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, follow SECURITY.md instead. Do not post secrets, disk images, templates, databases, raw logs, real addresses or IQNs.
+  - type: input
+    id: revision
+    attributes:
+      label: Commit or version
+      placeholder: Short commit hash or tag
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Test environment
+      description: Include Unraid, Docker and client versions, filesystem and mapping type. Use generic names.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe a safe test. Do not repeat an operation that risks data loss.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: Include the disk and session state, and sanitized error text if relevant.
+    validations:
+      required: true

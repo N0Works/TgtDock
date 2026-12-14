@@ -1,0 +1,454 @@
+mod dedup;
+mod disks;
+mod engine;
+mod idle;
+mod images;
+mod incremental;
+mod parts;
+mod storage;
+
+use anyhow::{Context, Result, ensure};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use axum_server::tls_rustls::RustlsConfig;
+use disks::{Action, Disk, Store};
+use rusqlite::OptionalExtension;
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    env, fs,
+    net::{Ipv4Addr, SocketAddrV4},
+    path::Path,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+
+fn token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+struct App {
+    store: Store,
+    images: images::Scan,
+    optimizer: dedup::Optimizer,
+    idle: idle::Idle,
+    setup: Option<String>,
+    session: Option<(String, Instant)>,
+    next_login: Instant,
+    origin: String,
+}
+type Shared = Arc<Mutex<App>>;
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum Request {
+    Status,
+    Login {
+        password: String,
+        code: Option<String>,
+    },
+    Logout,
+    Dashboard,
+    Optimize {
+        apply: bool,
+    },
+    CancelOptimization,
+    Schedule {
+        daily: String,
+        timezone: Option<String>,
+        #[serde(default)]
+        idle_minutes: u32,
+    },
+    Scan {
+        #[serde(default)]
+        compare: bool,
+    },
+    Images,
+    Cleanup {
+        id: String,
+        action: images::Action,
+        confirm: Option<String>,
+    },
+    Change {
+        request: Action,
+    },
+}
+
+fn authenticated(headers: &HeaderMap, session: &Option<(String, Instant)>) -> bool {
+    let Some((token, expiry)) = session else {
+        return false;
+    };
+    Instant::now() < *expiry
+        && headers
+            // HTTP/2 may split one cookie list across several header fields.
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|h| h.to_str().ok())
+            .flat_map(|cookies| cookies.split(';'))
+            .filter_map(|s| s.trim().strip_prefix("__Host-td="))
+            .any(|v| bool::from(v.as_bytes().ct_eq(token.as_bytes())))
+}
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error":message}))).into_response()
+}
+fn cookie(value: &str, seconds: u32) -> Response {
+    (
+        [(
+            header::SET_COOKIE,
+            format!(
+                "__Host-td={value}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}"
+            ),
+        )],
+        Json(json!({"ok":true})),
+    )
+        .into_response()
+}
+impl App {
+    fn optimize(&mut self, apply: bool, selection: Option<&idle::Selection>) -> Result<()> {
+        ensure!(!self.images.comparing(), "Stop image comparison first");
+        self.images = images::Scan::default();
+        self.optimizer.start(&self.store, apply, selection)
+    }
+    fn tick(&mut self) -> Result<()> {
+        self.optimizer.finish(false);
+        if self.setup.is_some() || self.optimizer.running() || self.images.comparing() {
+            return Ok(());
+        }
+        let schedule = dedup::read_schedule(&self.store.db)?;
+        if schedule.2 != 0 {
+            let selected = self.idle.poll(&self.store, schedule.2)?;
+            if !selected.is_empty() {
+                self.optimize(true, Some(&selected))?;
+            }
+        } else if dedup::due(
+            &self.store.db,
+            schedule,
+            std::time::SystemTime::now().into(),
+        )? {
+            self.optimize(true, None)?;
+        }
+        Ok(())
+    }
+    fn request(&mut self, headers: HeaderMap, req: Request) -> Result<Response> {
+        if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(&self.origin)
+            || headers.get("x-tgtdock").is_none_or(|v| v != "1")
+        {
+            return Ok(error(StatusCode::FORBIDDEN, "Invalid management origin"));
+        }
+        let logged = authenticated(&headers, &self.session);
+        match req {
+            Request::Status => {
+                Ok(Json(json!({"setup":self.setup.is_some(),"logged":logged})).into_response())
+            }
+            Request::Login { password, code } => {
+                if self.next_login > Instant::now() {
+                    return Ok(error(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "Wait two seconds before retrying",
+                    ));
+                }
+                self.next_login = Instant::now() + Duration::from_secs(2);
+                let denied = || {
+                    error(
+                        StatusCode::UNAUTHORIZED,
+                        "Invalid administrator credentials",
+                    )
+                };
+                if !(12..=128).contains(&password.len()) {
+                    return Ok(denied());
+                }
+                if let Some(setup) = &self.setup {
+                    if !bool::from(
+                        setup
+                            .as_bytes()
+                            .ct_eq(code.as_deref().unwrap_or_default().as_bytes()),
+                    ) {
+                        return Ok(denied());
+                    }
+                    let hash = Argon2::default()
+                        .hash_password(
+                            password.as_bytes(),
+                            &SaltString::encode_b64(uuid::Uuid::new_v4().as_bytes())
+                                .expect("16 byte salt"),
+                        )
+                        .map_err(|_| anyhow::anyhow!("Password hashing failed"))?
+                        .to_string();
+                    self.store
+                        .db
+                        .execute("INSERT INTO admin VALUES (1,?)", [hash])?;
+                    self.setup = None;
+                } else {
+                    let hash: String =
+                        self.store
+                            .db
+                            .query_row("SELECT hash FROM admin WHERE id=1", [], |r| r.get(0))?;
+                    let parsed = PasswordHash::new(&hash)
+                        .map_err(|_| anyhow::anyhow!("Invalid password record"))?;
+                    if Argon2::default()
+                        .verify_password(password.as_bytes(), &parsed)
+                        .is_err()
+                    {
+                        return Ok(denied());
+                    }
+                }
+                let key = token();
+                self.images = images::Scan::default();
+                self.session = Some((key.clone(), Instant::now() + Duration::from_secs(3600)));
+                Ok(cookie(&key, 3600))
+            }
+            _ if !logged => Ok(error(StatusCode::UNAUTHORIZED, "Sign in again")),
+            Request::Logout => {
+                self.images = images::Scan::default();
+                self.session = None;
+                Ok(cookie("", 0))
+            }
+            Request::Dashboard => {
+                let mut data = self.store.dashboard()?;
+                data["optimization"] = self.optimizer.view(&self.store.db)?;
+                data["setup_code_present"] =
+                    json!(env::var_os("SETUP_CODE").is_some_and(|code| !code.is_empty()));
+                Ok(Json(data).into_response())
+            }
+            Request::CancelOptimization => {
+                if self.optimizer.running() {
+                    self.idle.pause();
+                }
+                self.optimizer.cancel();
+                Ok(Json(json!({"ok":true})).into_response())
+            }
+            _ if self.optimizer.running() => {
+                Ok(error(StatusCode::CONFLICT, "Optimization in progress"))
+            }
+            Request::Optimize { apply } => Ok(image_response(
+                self.optimize(apply, None).map(|_| json!({"ok":true})),
+            )),
+            Request::Schedule {
+                daily,
+                timezone,
+                idle_minutes,
+            } => Ok(image_response(
+                dedup::schedule(&self.store.db, &daily, timezone.as_deref(), idle_minutes).map(
+                    |_| {
+                        self.idle = idle::Idle::default();
+                        json!({"ok":true})
+                    },
+                ),
+            )),
+            Request::Scan { compare } => {
+                Ok(image_response(self.images.start(&self.store, compare)))
+            }
+            Request::Images => Ok(image_response(self.images.results())),
+            Request::Cleanup {
+                id,
+                action,
+                confirm,
+            } => Ok(image_response(self.images.cleanup(
+                &self.store,
+                &id,
+                action,
+                confirm.as_deref(),
+            ))),
+            Request::Change { request } => {
+                self.images = images::Scan::default();
+                match self.store.change(request) {
+                    Ok(()) => Ok(Json(json!({"ok":true})).into_response()),
+                    Err(err) => Ok(error(StatusCode::CONFLICT, &err.to_string())),
+                }
+            }
+        }
+    }
+}
+fn image_response(result: Result<serde_json::Value>) -> Response {
+    match result {
+        Ok(data) => Json(data).into_response(),
+        Err(err) => error(StatusCode::CONFLICT, &err.to_string()),
+    }
+}
+async fn api(State(app): State<Shared>, headers: HeaderMap, Json(req): Json<Request>) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        app.lock()
+            .map_err(|_| anyhow::anyhow!("Lock unavailable"))?
+            .request(headers, req)
+    })
+    .await
+    {
+        Ok(Ok(reply)) => reply,
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Cannot access service state",
+        ),
+    }
+}
+
+fn address(key: &str, default: u16) -> Result<SocketAddrV4> {
+    let ip: Ipv4Addr = env::var(format!("{key}_IP"))?.parse()?;
+    let port = env::var(format!("{key}_PORT"))
+        .unwrap_or_else(|_| default.to_string())
+        .parse()?;
+    ensure!(
+        port >= 1024 && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast(),
+        "Choose a specific local IP and a non-privileged port"
+    );
+    Ok(SocketAddrV4::new(ip, port))
+}
+async fn tls(ip: Ipv4Addr) -> Result<RustlsConfig> {
+    let dir = Path::new(storage::CONFIG);
+    let cert = dir.join("cert.pem");
+    let key = dir.join("key.pem");
+    if !cert.try_exists()? && !key.try_exists()? {
+        let pair = rcgen::generate_simple_self_signed(vec![ip.to_string()])?;
+        fs::write(&key, pair.signing_key.serialize_pem())?;
+        fs::write(&cert, pair.cert.pem())?;
+    }
+    Ok(RustlsConfig::from_pem_file(cert, key).await?)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .expect("install TLS provider");
+    let web = address("WEB", 8326)?;
+    let portal = address("ISCSI", 3260)?;
+    ensure!(web != portal, "Web and iSCSI addresses must differ");
+    let origin = format!("https://{web}");
+    let (db, _lock) = storage::state()?;
+    let setup = if db
+        .query_row("SELECT 1 FROM admin", [], |_| Ok(()))
+        .optional()?
+        .is_none()
+    {
+        let code = env::var("SETUP_CODE").context("Set SETUP_CODE for initial enrollment")?;
+        ensure!(
+            code.trim().len() >= 16,
+            "Choose a random setup code of at least 16 characters"
+        );
+        Some(code)
+    } else {
+        None
+    };
+    let locations = storage::Location::load(&db)?;
+    let store = Store {
+        db,
+        locations,
+        portal: portal.to_string(),
+    };
+    let tls = tls(*web.ip()).await?;
+    let listener = std::net::TcpListener::bind(web).context("Management address unavailable")?;
+    listener.set_nonblocking(true)?;
+    let _control = storage::control_lock()?;
+    let mut daemon = Command::new("/usr/local/sbin/tgtd")
+        .env_remove("SETUP_CODE")
+        .args(["-f", "--iscsi", &format!("portal={portal}")])
+        .stdin(Stdio::null())
+        .spawn()?;
+    let mut ready = false;
+    for _ in 0..50 {
+        if daemon.try_wait()?.is_some() {
+            anyhow::bail!("TGT exited; check portal and permissions");
+        }
+        if engine::show().is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ensure!(ready, "TGT failed to initialize");
+    engine::check_portal(portal)?;
+    store.restore()?;
+    let app = Arc::new(Mutex::new(App {
+        store,
+        images: images::Scan::default(),
+        optimizer: dedup::Optimizer::default(),
+        idle: idle::Idle::default(),
+        setup,
+        session: None,
+        next_login: Instant::now(),
+        origin,
+    }));
+    let router=Router::new().route("/api",post(api)).fallback_service(ServeDir::new("/app/web"))
+        .layer(DefaultBodyLimit::max(4096))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL,HeaderValue::from_static("no-store")))
+        .with_state(app.clone());
+    let maintenance = app.clone();
+    let (stop_timer, stopped) = std::sync::mpsc::channel::<()>();
+    let timer = std::thread::Builder::new().spawn(move || {
+        while matches!(
+            stopped.recv_timeout(Duration::from_secs(1)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            if let Ok(mut app) = maintenance.lock()
+                && let Err(err) = app.tick()
+            {
+                eprintln!("Optimization scheduler: {err:#}");
+            }
+        }
+    })?;
+    let handle = axum_server::Handle::new();
+    let stop = handle.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::spawn(async move {
+        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}};
+        stop.graceful_shutdown(Some(Duration::from_secs(12)));
+    });
+    println!("TgtDock listening on https://{web}; portal {portal}");
+    axum_server::from_tcp_rustls(listener, tls)?
+        .handle(handle)
+        .serve(router.into_make_service())
+        .await?;
+    drop(stop_timer);
+    timer
+        .join()
+        .map_err(|_| anyhow::anyhow!("Scheduler stopped"))?;
+    {
+        let mut guard = app
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Lock unavailable"))?;
+        guard.optimizer.finish(true);
+    }
+    if daemon.try_wait()?.is_none() {
+        engine::drain()?;
+        daemon.wait()?;
+    }
+    storage::clear_socket()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authenticates_combined_and_split_cookie_fields() {
+        let session = Some(("current".into(), Instant::now() + Duration::from_secs(60)));
+        let mut headers = HeaderMap::new();
+        headers.append(header::COOKIE, HeaderValue::from_static("other=1"));
+        assert!(!authenticated(&headers, &session));
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-td=current"),
+        );
+        assert!(authenticated(&headers, &session));
+        assert!(!authenticated(&headers, &None));
+        let expired = Some(("current".into(), Instant::now()));
+        assert!(!authenticated(&headers, &expired));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("other=1; __Host-td=current"),
+        );
+        assert!(authenticated(&headers, &session));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("other=1; __Host-td=stale"),
+        );
+        assert!(!authenticated(&headers, &session));
+    }
+}
