@@ -25,11 +25,13 @@ In this example, **Build cache** appears as a **128 GiB** disk on the PC but use
 
 ## Install on Unraid
 
-There is no official container image or Community Apps listing yet. Download the source and build it locally. Already installed? [Create your first disk](#create-your-first-disk).
+Already installed? [Create your first disk](#create-your-first-disk). There is no Community Apps listing yet.
 
-### 1. Build the image
+### 1. Choose an image
 
-On the Unraid server, run this from the folder containing `Dockerfile`. Use Docker with BuildKit enabled.
+Check [Docker Hub tags](https://hub.docker.com/r/ahhgo326/tgtdock/tags) for a published `linux/amd64` version. In step 2, set **Repository** to `ahhgo326/tgtdock:VERSION`, replacing `VERSION` with the exact version number. Skip tags ending in `-source`: they contain source files, not the server. There is no `latest` tag.
+
+**No runtime tag yet?** Keep `tgtdock:local` in the template. Download the source and run this on Unraid from the folder containing `Dockerfile` with BuildKit enabled.
 
 ```sh
 docker build -t tgtdock:local .
@@ -51,7 +53,7 @@ Copy `tgtdock.tar` to the server. From the folder containing the archive, run:
 docker load -i tgtdock.tar
 ```
 
-Do not pull a similarly named public image.
+Leave **Repository** set to `tgtdock:local` after importing the archive.
 
 </details>
 

@@ -29,6 +29,27 @@ Keep the corresponding source, build instructions and notices with any redistrib
 - React, React DOM and Scheduler: [MIT, Meta Platforms, Inc. and affiliates](LICENSES/React-MIT.txt).
 - [Public Sans](https://github.com/uswds/public-sans), supplied by `@fontsource-variable/public-sans`: [SIL Open Font License 1.1](LICENSES/Public-Sans-OFL-1.1.txt).
 
-## Before distributing an image
+The production npm graph in [web/package-lock.json](web/package-lock.json) contains React and React DOM 19.3.1, Scheduler 0.28.0 and Public Sans 5.3.1. Node and the web build tools are not installed in the runtime.
 
-This is a source preview, not a complete license inventory for a binary release. Check the exact [Cargo](Cargo.lock) and [npm](web/package-lock.json) dependency versions, bundled native code, Rust runtime and base image for the target architecture. Retain applicable notices and meet source-distribution obligations. Debian package notices are under `/usr/share/doc/<package>/copyright` in the image. Do not publish a binary release until its dependency and source review is complete.
+## Rust and native code
+
+The runtime's `/usr/share/doc/tgtdock/rust/` includes `rustc.txt`, Rust's `COPYRIGHT-library.html`, `packages.tsv` (name, version and license expression) and license/notice files for the locked target graph, including build and test dependencies. The compiler and Cargo cache are not installed in the runtime. The matching source image contains checksum-verified `.crate` archives from [Cargo.lock](Cargo.lock).
+
+- `aws-lc-rs` 1.20.0 and `aws-lc-sys` 0.48.0 include ISC, Apache, MIT and BSD terms. See the nested AWS-LC and Fiat notices, not just the Rust wrapper. Retain the separate notices for `ring` 0.17.14 as well.
+- `libsqlite3-sys` 0.35.0 is MIT licensed. The build uses its bundled [public-domain SQLite](https://sqlite.org/copyright.html), not SQLCipher.
+- Keep the additional BSD terms for `matchit`, Unicode terms for `unicode-ident` and the upstream MIT/Apache licenses shared by `asn1-rs` and its `asn1-rs-impl` 0.2.0 macro.
+
+## Debian and corresponding source
+
+Debian Bookworm supplies the base system, including glibc and `libgcc_s`. Keep `/usr/share/doc/<package>/copyright` and `/usr/share/common-licenses/`. The source build asks APT for **each exact installed source version**, including Debian changes. Missing versions must block publication; do not substitute a newer package. These components retain their own terms, including applicable GPL, LGPL and runtime exceptions.
+
+For each published `ahhgo326/tgtdock:VERSION` on Docker Hub, provide `ahhgo326/tgtdock:VERSION-source` alongside it at no extra charge. Replace `VERSION` with the exact runtime tag (no `v`). To extract it without running code, use a new directory:
+
+```sh
+id=$(docker create ahhgo326/tgtdock:VERSION-source /unused)
+docker cp "$id":/. .
+docker rm "$id"
+(cd debian && sha256sum -c SHA256SUMS)
+```
+
+`debian/` holds the package list, `.dsc` files and source archives for `dpkg-source -x`; `crates/` holds Cargo sources. `tgtdock/` contains the build context and TGT archive. TGT can also be rebuilt offline from the runtime as above. Preserve each source tag as long as its binary is available. Review changes to base packages, toolchains, bundled code and lockfiles before authorizing a new release. Redistributors must meet the applicable license and source obligations themselves.

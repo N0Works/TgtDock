@@ -1,4 +1,6 @@
-FROM debian:bookworm-slim AS tgt-build
+FROM debian:bookworm-slim AS base
+
+FROM base AS tgt-build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl patch
 WORKDIR /tgt
 RUN curl -fsSL https://codeload.github.com/fujita/tgt/tar.gz/f2b6215a74280b5bd97da6a766cb0538579d48c8 -o tgt.tar.gz && \
@@ -8,7 +10,7 @@ COPY docker/tgt.patch .
 COPY docker/td_dirty.h docker/td_parts.h docker/td_gate.h usr/
 RUN patch --fuzz=0 -p1 < tgt.patch && make -C usr -j4 tgtd tgtadm
 
-FROM debian:bookworm-slim AS engine
+FROM base AS engine
 COPY --from=tgt-build /tgt/usr/tgtd /tgt/usr/tgtadm /usr/local/sbin/
 ENV TGT_IPC_SOCKET=/tmp/tgtd-control
 USER 99:100
@@ -26,6 +28,10 @@ COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/build/target \
     cargo build --release --locked && cp target/release/tgtdock /tgtdock
+
+FROM rust-build AS rust-notices
+COPY docker/collect-rust.py .
+RUN --mount=type=cache,target=/usr/local/cargo/registry python3 collect-rust.py
 
 FROM engine AS api
 COPY --from=rust-build /tgtdock /app/tgtdock
@@ -48,10 +54,32 @@ RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY web/ ./
 RUN npm run build
 
+FROM base AS debian-sources
+WORKDIR /sources
+RUN dpkg-query -W -f='${source:Package}=${source:Version}\n' | sort -u > packages.txt && \
+    sed -i 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources && \
+    chown _apt /sources && apt-get update && \
+    xargs -a packages.txt apt-get source --only-source --download-only && \
+    test "$(find . -name '*.dsc' | wc -l)" -eq "$(wc -l < packages.txt)" && \
+    sha256sum -- * > /SHA256SUMS
+
+# A data-only companion tag keeps Debian and Cargo sources out of the runtime.
+FROM scratch AS sources
+COPY --from=debian-sources /sources/ /debian/
+COPY --from=debian-sources /SHA256SUMS /debian/
+COPY --from=rust-notices /crates/ /crates/
+COPY --from=tgt-build /tgt/tgt.tar.gz /tgtdock/
+COPY Cargo.toml Cargo.lock Dockerfile .dockerignore LICENSE THIRD_PARTY_NOTICES.md /tgtdock/
+COPY LICENSES/ /tgtdock/LICENSES/
+COPY src/ /tgtdock/src/
+COPY docker/ /tgtdock/docker/
+COPY web/ /tgtdock/web/
+
 FROM api AS runtime
+COPY --from=rust-notices /notices/ /usr/share/doc/tgtdock/rust/
 COPY --from=web-build /web/dist /app/web
 COPY --from=tgt-build /tgt/tgt.tar.gz /usr/share/doc/tgtdock/
 COPY LICENSE THIRD_PARTY_NOTICES.md Dockerfile /usr/share/doc/tgtdock/
 COPY LICENSES/ /usr/share/doc/tgtdock/LICENSES/
-COPY docker/tgt.patch docker/td_dirty.h docker/td_gate.h docker/td_parts.h /usr/share/doc/tgtdock/docker/
+COPY docker/tgt.patch docker/td_dirty.h docker/td_gate.h docker/td_parts.h docker/collect-rust.py /usr/share/doc/tgtdock/docker/
 EXPOSE 8326 3260

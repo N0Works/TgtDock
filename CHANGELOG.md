@@ -7,6 +7,7 @@ TgtDock is a source preview for disposable test data. There is no published cont
 ### Added
 
 - Unraid template and non-privileged container with a Rust management service, SQLite configuration and TGT data path.
+- Docker Hub release workflow for versioned x86-64 runtime and corresponding source images, with license inventories and pre-publication checks.
 - English and Korean dashboard for creating, publishing, expanding and monitoring file-backed disks, with separate actions for unpublishing and permanent deletion.
 - One authorized client per disk, initiator IQN and IPv4 checks, CHAP authentication and a Windows discovery and logout helper.
 - Linux Open-iSCSI connection and startup guidance, with Debian 13 loopback validation.

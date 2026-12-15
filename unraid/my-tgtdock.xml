@@ -2,9 +2,12 @@
 <Container version="2">
   <Name>TgtDock</Name>
   <Repository>tgtdock:local</Repository>
+  <Registry>https://hub.docker.com/r/ahhgo326/tgtdock</Registry>
+  <Project>https://github.com/N0Works/TgtDock</Project>
+  <Support>https://github.com/N0Works/TgtDock/issues</Support>
   <Network>host</Network>
   <Privileged>false</Privileged>
-  <Overview>Manage thin, file-backed iSCSI disks for Windows or Linux (Debian/Ubuntu preview). Build the local image first. Use dedicated directories writable by UID 99, a trusted network and a random setup code. Disconnect clients before stopping.</Overview>
+  <Overview>Manage thin, file-backed iSCSI disks for Windows or Linux (Debian/Ubuntu preview). Build tgtdock:local first or set Repository to a published ahhgo326/tgtdock version. Preview for disposable data only. Use dedicated directories writable by UID 99, a trusted network and a random setup code. Disconnect clients before stopping.</Overview>
   <Category>Network:Other Tools:System</Category>
   <WebUI>https://[IP]:8326/</WebUI>
   <ExtraParams>--cap-drop=ALL --security-opt=no-new-privileges --stop-timeout=60</ExtraParams>

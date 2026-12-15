@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
 
@@ -46,6 +47,8 @@ jobs:
           python3 - <<'PY'
           from xml.etree import ElementTree
           template = ElementTree.parse('unraid/my-tgtdock.xml')
+          assert template.findtext('Repository') == 'tgtdock:local'
+          assert template.findtext('Registry') == 'https://hub.docker.com/r/ahhgo326/tgtdock'
           assert template.findtext('Network') == 'host'
           assert template.findtext('Privileged') == 'false'
           assert '--cap-drop=ALL' in template.findtext('ExtraParams').split()
@@ -80,3 +83,50 @@ jobs:
             --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=96m tgtdock:api-test
       - name: Build the runtime without publishing it
         run: docker build -t tgtdock:ci .
+      - name: Check the source image on main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker build --target sources -t tgtdock:ci-source .
+          bash .github/scripts/verify-images.sh tgtdock:ci tgtdock:ci-source
+
+  publish:
+    if: github.repository == 'N0Works/TgtDock' && github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
+    needs: [server, dashboard, windows-helper, container]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: dockerhub
+    concurrency: dockerhub-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a version tag on main and verify both images
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+          image="ahhgo326/tgtdock:${GITHUB_REF_NAME#v}"
+          for target in sources runtime; do
+            tag="$image"
+            if [[ $target == sources ]]; then tag="$image-source"; fi
+            docker build --target "$target" --platform linux/amd64 \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.source=https://github.com/N0Works/TgtDock" \
+              -t "$tag" .
+          done
+          bash .github/scripts/verify-images.sh "$image" "$image-source"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Publish matching sources before the runtime
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$DOCKERHUB_USERNAME" = ahhgo326
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          unset DOCKERHUB_TOKEN
+          docker push "$IMAGE-source"
+          docker push "$IMAGE"

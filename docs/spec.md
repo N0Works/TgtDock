@@ -16,7 +16,7 @@ Browser ── HTTPS ──> Rust service ──> SQLite in /config
 Client ─── iSCSI/TCP ──>  tgtd ──> single RAW or ordered sparse parts on mapped storage
 ```
 
-**Source distribution:** Original management and dashboard code is MIT licensed. TGT and the TGT patch and headers remain separate under GPL-2.0-only. Include the pinned TGT source archive, changes, build recipe and licenses with the runtime as described in [third-party notices](../THIRD_PARTY_NOTICES.md). Audit the remaining binary dependencies before distributing images.
+**Source distribution:** Original management and dashboard code is MIT licensed. TGT and the TGT patch and headers remain separate under GPL-2.0-only. Include the pinned TGT source archive, changes, build recipe and licenses with the runtime as described in [third-party notices](../THIRD_PARTY_NOTICES.md). Include Rust and native notices in the runtime. Publish the exact Debian and Cargo sources in a matching `-source` image before publishing any runtime to `ahhgo326/tgtdock`. Only newly pushed version tags on the history of `main` can publish, after all CI jobs and image checks pass. Never publish a floating `latest` tag. Keep `tgtdock:local` as the template fallback until a runtime exists.
 
 **Out of scope for the first release:** physical device passthrough, shared writable disks across PCs, online shrinking, and automatic migration between storage locations. Full preallocation is not required for the thin-disk workflow.
 

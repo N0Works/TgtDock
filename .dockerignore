@@ -1,5 +1,6 @@
 **
 !Dockerfile
+!.dockerignore
 !LICENSE
 !LICENSES/*.txt
 !THIRD_PARTY_NOTICES.md

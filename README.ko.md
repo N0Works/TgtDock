@@ -25,11 +25,13 @@
 
 ## Unraid에 설치하기
 
-공식 Docker 이미지와 Community Apps 등록은 아직 없습니다. 소스를 내려받아 직접 빌드하세요. 이미 설치했다면 [첫 디스크 만들기](#첫-디스크-만들기)로 넘어가세요.
+이미 설치했다면 [첫 디스크 만들기](#첫-디스크-만들기)로 넘어가세요. 아직 Community Apps에는 등록하지 않았습니다.
 
-### 1. 이미지 빌드
+### 1. 이미지 선택
 
-Unraid 서버에서 `Dockerfile`이 있는 폴더를 열고 실행하세요. Docker BuildKit이 필요합니다.
+[Docker Hub 태그 목록](https://hub.docker.com/r/ahhgo326/tgtdock/tags)에서 `linux/amd64`용 버전을 확인하세요. 2단계에서 **Repository**에 `ahhgo326/tgtdock:VERSION`을 입력하고 `VERSION`을 실제 버전 번호로 바꾸세요. `-source`로 끝나는 태그는 설치용이 아니라 소스 보관용입니다. `latest` 태그는 제공하지 않습니다.
+
+**아직 설치용 태그가 없다면** 템플릿의 `tgtdock:local`을 그대로 두세요. 소스를 내려받고 Unraid 서버에서 `Dockerfile`이 있는 폴더를 열어 다음 명령을 실행하세요. Docker BuildKit이 필요합니다.
 
 ```sh
 docker build -t tgtdock:local .
@@ -51,7 +53,7 @@ docker save -o tgtdock.tar tgtdock:local
 docker load -i tgtdock.tar
 ```
 
-이름이 비슷한 공개 이미지를 대신 사용하지 마세요.
+이미지를 불러온 뒤에도 **Repository**는 `tgtdock:local`로 두세요.
 
 </details>
 

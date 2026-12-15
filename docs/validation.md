@@ -148,7 +148,21 @@ Remaining field checks:
 
 ## Runtime source and notices
 
-Build the final runtime locally. From a stopped disposable container, copy `/usr/share/doc/tgtdock/` to a fresh temporary directory. Verify the TGT archive hash and compare the Dockerfile, patch, headers and license files to the source checkout. Follow the [offline rebuild steps](../THIRD_PARTY_NOTICES.md) and confirm that all seven patched upstream files retain dated notices. Compare the bundled dashboard licenses against the installed packages after `npm ci`. This check does not clear a binary distribution for publication.
+Build the final runtime locally. From a stopped disposable container, copy `/usr/share/doc/tgtdock/` to a fresh temporary directory. Verify the TGT archive hash and compare the Dockerfile, patch, headers and license files to the source checkout. Follow the [offline rebuild steps](../THIRD_PARTY_NOTICES.md) and confirm that all seven patched upstream files retain dated notices. Compare the bundled dashboard licenses against the installed packages after `npm ci`. Review the [distribution terms](../THIRD_PARTY_NOTICES.md) and changes to the packaged dependencies before authorizing a version tag.
+
+### Docker Hub release checks
+
+From an x86-64 Linux checkout, build and compare the source and runtime images without publishing:
+
+```sh
+docker build --target runtime -t tgtdock:ci .
+docker build --target sources -t tgtdock:ci-source .
+bash .github/scripts/verify-images.sh tgtdock:ci tgtdock:ci-source
+```
+
+Confirm that `main` runs this check and skips publishing. The `dockerhub` GitHub environment must allow only tags matching `v*.*.*`. Configure `DOCKERHUB_USERNAME` and an expiring read/write `DOCKERHUB_TOKEN` there, not in the checkout. Recheck the policy after changes to visibility. Rotate the token before expiration.
+
+Only after release approval, create a new tag on a reviewed commit on `main` (for example `v0.1.0-alpha.1`). Supported suffixes are `-alpha.N`, `-beta.N` and `-rc.N`. Do not move a published tag. After CI, check both [Docker Hub tags](https://hub.docker.com/r/ahhgo326/tgtdock/tags), pull the exact pair on a clean machine, verify their revision labels and run the comparison again. Keep the corresponding sources available. Test the template on disposable storage before changing its default image.
 
 ## Local engine smoke test
 
