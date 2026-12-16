@@ -1,6 +1,7 @@
 use crate::Disk;
 use anyhow::{Result, bail, ensure};
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::Write,
     process::{Command, Stdio},
@@ -75,19 +76,49 @@ pub fn check_portal(portal: std::net::SocketAddrV4) -> Result<()> {
     Ok(())
 }
 
+fn drain_round(
+    text: &str,
+    mut unpublish: impl FnMut(u32) -> Result<()>,
+) -> Result<BTreeMap<u32, &'static str>> {
+    let mut pending = BTreeMap::new();
+    let targets = text
+        .strip_prefix("Target ")
+        .ok_or_else(|| anyhow::anyhow!("Invalid TGT listing"))?;
+    for block in targets.split("\nTarget ") {
+        let (id, _) = block
+            .split_once(": ")
+            .ok_or_else(|| anyhow::anyhow!("Invalid target header"))?;
+        let id = id.parse::<u32>()?;
+        let reason = if idle(block).is_err() {
+            if block.contains("        I_T nexus: ") {
+                "client connected; disconnect it cleanly to continue"
+            } else {
+                "cannot verify session state"
+            }
+        } else if unpublish(id).is_err() {
+            "unpublish failed; rechecking session state"
+        } else {
+            continue;
+        };
+        pending.insert(id, reason);
+    }
+    Ok(pending)
+}
+
 pub fn drain() -> Result<()> {
+    let mut previous = BTreeMap::new();
     loop {
         let text = show()?;
         if text.is_empty() {
             break;
         }
-        for line in text.lines().filter_map(|l| l.strip_prefix("Target ")) {
-            let id = line.split(':').next().unwrap().parse::<u32>()?;
-            let _ = adm(
-                &["-m", "target", "-o", "delete", "-t", &id.to_string()],
-                None,
-            );
+        let pending = drain_round(&text, |id| delete_target(&id.to_string()))?;
+        for (id, reason) in &pending {
+            if previous.get(id) != Some(reason) {
+                eprintln!("Shutdown waiting for target {id}: {reason}");
+            }
         }
+        previous = pending;
         thread::sleep(Duration::from_millis(500));
     }
     adm(&["-m", "system", "-o", "delete"], None)?;
@@ -216,12 +247,16 @@ pub fn maintenance_gate(waiting: &[Disk]) -> Result<(File, File)> {
     Ok((guard, setup?))
 }
 
+fn delete_target(tid: &str) -> Result<()> {
+    // Non-forced deletion also lets TGT refuse a login racing this request.
+    adm(&["-m", "target", "-o", "delete", "-t", tid], None)?;
+    Ok(())
+}
+
 pub fn remove(d: &Disk) -> Result<()> {
-    let tid = d.id.to_string();
     if let Some(block) = report(&show()?, d)? {
         idle(block)?;
-        // Non-forced deletion also lets TGT refuse a login racing this request.
-        adm(&["-m", "target", "-o", "delete", "-t", &tid], None)?;
+        delete_target(&d.id.to_string())?;
     }
     ensure!(report(&show()?, d)?.is_none(), "Target remains active");
     // An unbound account may not exist after a restart or partial publish.
@@ -308,6 +343,24 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drain_only_unpublishes_verified_idle_targets() {
+        let idle = "    I_T nexus information:\n    LUN information:\n        LUN: 0\n";
+        let busy = "    I_T nexus information:\n        I_T nexus: 5\n    LUN information:\n";
+        let listing =
+            format!("Target 1: a\n{busy}Target 2: b\nTarget 3: c\n{idle}Target 4: d\n{idle}");
+        let mut attempted = Vec::new();
+        let pending = drain_round(&listing, |id| {
+            attempted.push(id);
+            ensure!(id != 4, "login raced deletion");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempted, [3, 4]);
+        assert_eq!(pending.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
+        assert_ne!(pending[&1], pending[&2]);
+    }
+
     #[test]
     fn fail_closed_on_session_ambiguity() {
         assert!(idle("").is_err());

@@ -420,6 +420,10 @@ async fn main() -> Result<()> {
     tokio::spawn(async move {
         tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}};
         stop.graceful_shutdown(Some(Duration::from_secs(12)));
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        eprintln!(
+            "Warning: shutdown still pending after 30s. Disconnect iSCSI clients cleanly. Docker may force-stop the container at its stop timeout, risking data loss."
+        );
     });
     println!("TgtDock listening on https://{web}; portal {portal}");
     axum_server::from_tcp_rustls(listener, tls)?

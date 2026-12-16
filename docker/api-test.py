@@ -193,6 +193,31 @@ io('write -P 0x5a 0 1M', 'write -P 0x6b 2M 1M', 'flush')
 written = image.stat().st_blocks
 assert written > baseline
 stop(server)
+
+# Hold an authenticated session past the shutdown warning, then log out normally.
+with tempfile.TemporaryFile() as log:
+    server = start(stderr=log)
+    api('login',password=password)
+    with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as pc:
+        try:
+            wait_state('connected')
+            server.terminate()
+            time.sleep(32)
+            assert server.poll() is None and targets(server) == [row['target']]
+            output, _ = pc.communicate(b'read -P 0x5a 0 4k\nquit\n', timeout=8)
+            assert pc.returncode == 0 and b'read 4096/4096' in output, output
+        finally:
+            if pc.poll() is None:
+                pc.kill()
+    assert server.wait(timeout=10) == 0
+    assert not Path('/tmp/tgtdock/control.0').exists()
+    log.seek(0)
+    messages = log.read()
+    assert messages.count(b'Shutdown waiting for target 1: client connected') == 1
+    assert messages.count(b'shutdown still pending after 30s') == 1
+    assert b'still has it nexus' not in messages
+print('PASS: shutdown waited for logout, warned once and preserved active reads')
+
 server = start()
 api('dashboard',401)
 api('login',password=password)

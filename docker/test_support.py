@@ -36,11 +36,11 @@ def change(action, expected=200, **args):
     api('change', expected, request=dict(action=action, **args))
 
 
-def start(first=False):
+def start(first=False, *, stderr=None):
     env = dict(os.environ, WEB_IP='127.0.0.1', ISCSI_IP='127.0.0.1')
     if first:
         env['SETUP_CODE'] = code
-    proc = subprocess.Popen(['sh','/app/start.sh'], env=env, start_new_session=True)
+    proc = subprocess.Popen(['sh','/app/start.sh'], env=env, start_new_session=True, stderr=stderr)
     for _ in range(100):
         assert proc.poll() is None, 'server exited'
         try:
