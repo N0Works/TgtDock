@@ -2,7 +2,7 @@
 
 ## Platform
 
-Web dashboard served over HTTPS from one Unraid Docker container. Windows is the first iSCSI client. Debian and Ubuntu with Open-iSCSI are preview clients. Debian 13 has been exercised on VM loopback; Ubuntu and remote Linux connections are not yet verified. The primary user is a NAS administrator, not a storage protocol specialist.
+TgtDock runs a file-backed iSCSI server and an HTTPS dashboard in a single Docker container. Users choose their Linux Docker host and storage. Distribute the project through GitHub and versioned `linux/amd64` images on Docker Hub. Unraid is one validation environment, not a runtime dependency. Windows is the first iSCSI client. Debian and Ubuntu with Open-iSCSI are preview clients. The Debian 13 VM used loopback. An Ubuntu 24.04 VM connected to a separate Unraid host through VirtualBox NAT on a non-default iSCSI port. The primary user is a server administrator, not a storage protocol specialist.
 
 ## Workflow
 

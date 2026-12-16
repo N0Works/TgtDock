@@ -24,9 +24,10 @@ test("split disk placement and limits are localized", () => {
     assert.match(t.selectedFree("600 GiB"), /600 GiB/);
     assert.notEqual(t.singleImage, t.splitImage);
     assert.match(t.liveGrow, /Windows/);
-    assert.match(t.linux.liveGrow, /SCSI/);
     assert.notEqual(t.liveGrow, t.expandHint);
   }
+  assert.match(en.linux.liveGrow, /not verified.*unmount.*log out.*unpublish.*offline/i);
+  assert.match(ko.linux.liveGrow, /검증하지 않.*마운트 해제.*연결을 끊.*게시를 해제.*오프라인/);
   assert.match(koreanError("Cannot open disk part"), /조각/);
   assert.match(koreanError("Published capacity differs from saved size"), /용량/);
 });
@@ -54,7 +55,7 @@ test("maintenance labels distinguish matches from physical savings", () => {
 test("guide Windows users in their chosen language without screenshots", () => {
   for (const { windows } of [en, ko]) {
     assert.match(windows.name, /IQN/);
-    assert.match(windows.secret, /CHAP/);
+    assert.match(windows.secret, /CHAP.*12[–~]16/);
     assert.ok(windows.reconnect.includes(windows.verify));
   }
   assert.match(en.windows.portal, /Discover Portal/);
@@ -67,6 +68,30 @@ test("match localized Linux examples to the bundled images", () => {
   for (const { guide } of [en, ko]) {
     assert.deepEqual(Object.keys(guide).map(name => `${name}.png`).sort(), files);
     for (const image of Object.values(guide)) assert.ok(image.title && image.hint);
+  }
+});
+
+test("Docker setup and client address hints do not assume a host platform", () => {
+  for (const t of [en, ko]) {
+    for (const hint of [t.setupHelp, t.resetCode, t.shortCode, t.clearCodeHint, t.clearLater, t.ipHint]) {
+      assert.doesNotMatch(hint, /Unraid/i);
+    }
+    assert.match(t.setupHelp, /SETUP_CODE/);
+    assert.match(t.resetCode, /16/);
+    assert.match(t.clearCodeHint, /SETUP_CODE/);
+    assert.match(t.clearLater, /PC/);
+  }
+  assert.match(en.clearCodeHint, /recreate/i);
+  assert.match(ko.clearCodeHint, /다시 만/);
+});
+
+test("Windows setup explains how to find the client address without a shell", () => {
+  assert.match(en.ipHint, /Settings → Network & internet/);
+  assert.match(ko.ipHint, /설정 → 네트워크 및 인터넷/);
+  for (const { ipHint } of [en, ko]) {
+    assert.match(ipHint, /IPv4/);
+    assert.match(ipHint, /NAT/);
+    assert.doesNotMatch(ipHint, /ipconfig/i);
   }
 });
 

@@ -9,6 +9,7 @@ mod storage;
 
 use anyhow::{Context, Result, ensure};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use aws_lc_rs::digest::{SHA256, digest};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -19,6 +20,7 @@ use axum::{
 use axum_server::tls_rustls::RustlsConfig;
 use disks::{Action, Disk, Store};
 use rusqlite::OptionalExtension;
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -299,6 +301,16 @@ fn address(key: &str, default: u16) -> Result<SocketAddrV4> {
     );
     Ok(SocketAddrV4::new(ip, port))
 }
+fn certificate_fingerprint(pem: &[u8]) -> Result<String> {
+    let leaf = CertificateDer::from_pem_slice(pem)?;
+    Ok(digest(&SHA256, leaf.as_ref())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":"))
+}
+
 async fn tls(ip: Ipv4Addr) -> Result<RustlsConfig> {
     let dir = Path::new(storage::CONFIG);
     let cert = dir.join("cert.pem");
@@ -308,7 +320,11 @@ async fn tls(ip: Ipv4Addr) -> Result<RustlsConfig> {
         fs::write(&key, pair.signing_key.serialize_pem())?;
         fs::write(&cert, pair.cert.pem())?;
     }
-    Ok(RustlsConfig::from_pem_file(cert, key).await?)
+    let pem = fs::read(cert)?;
+    let fingerprint = certificate_fingerprint(&pem)?;
+    let config = RustlsConfig::from_pem(pem, fs::read(key)?).await?;
+    println!("WebUI certificate SHA-256: {fingerprint}");
+    Ok(config)
 }
 
 #[tokio::main]
@@ -347,7 +363,12 @@ async fn main() -> Result<()> {
     let _control = storage::control_lock()?;
     let mut daemon = Command::new("/usr/local/sbin/tgtd")
         .env_remove("SETUP_CODE")
-        .args(["-f", "--iscsi", &format!("portal={portal}")])
+        // A rebooted initiator can leave the sole session occupied until TCP times out.
+        .args([
+            "-f",
+            "--iscsi",
+            &format!("portal={portal},nop_interval=10,nop_count=3"),
+        ])
         .stdin(Stdio::null())
         .spawn()?;
     let mut ready = false;
@@ -425,6 +446,17 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashes_only_the_first_certificates_decoded_bytes() {
+        let chain = b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n\
+                      -----BEGIN CERTIFICATE-----\nZGVm\n-----END CERTIFICATE-----\n";
+        assert_eq!(
+            certificate_fingerprint(chain).unwrap(),
+            "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD"
+        );
+        assert!(certificate_fingerprint(b"not a certificate").is_err());
+    }
 
     #[test]
     fn authenticates_combined_and_split_cookie_fields() {

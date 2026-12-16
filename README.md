@@ -2,9 +2,9 @@
 
 **English** · [한국어](README.ko.md)
 
-**Connect Unraid storage to your PC as an iSCSI disk.** Unlike a shared folder, it appears as a disk in Windows Disk Management. The data lives in files on Unraid.
+**Turn storage on a Docker host into an iSCSI disk for your PC.** TgtDock stores each virtual disk in files on the server. Manage connections in the web dashboard. Windows sees a disk in Disk Management, not a shared folder.
 
-[Install](#install-on-unraid) · [First disk](#create-your-first-disk) · [Windows](#connect-from-windows) · [Linux](#connect-from-linux) · [Help](#troubleshooting)
+[Install](#install-with-docker) · [First disk](#create-your-first-disk) · [Windows](#connect-from-windows) · [Linux](#connect-from-linux) · [Help](#troubleshooting)
 
 > [!WARNING]
 > **Preview: use disposable test data only.** Connect one PC per disk.
@@ -12,33 +12,38 @@
 
 ![TgtDock dashboard showing connection status, authorized PCs, allocated space and free storage](docs/images/dashboard.png)
 
-In this example, **Build cache** appears as a **128 GiB** disk on the PC but uses **26 GiB** on Unraid. Thin provisioning does not reserve the rest. Watch free space on the server, too.
+In this example, **Build cache** appears as a **128 GiB** disk on the PC but uses **26 GiB** on the server. Thin provisioning does not reserve the rest. Watch free space on the server, too.
 
 <details>
 <summary>What has been tested?</summary>
 
-- **Windows:** One [Unraid trial on a direct pool](docs/validation.md#unraid-and-windows-observations) verified space reclaim and manual reconnection after a container restart. Automatic reconnection after a PC reboot remains unverified.
-- **Linux:** A [Debian 13 VM](docs/validation.md#debian-kernel-initiator-test) tested loopback login, ext4 I/O, `fstrim`, expansion and automatic login after reboot. Ubuntu, a separate Linux PC over a LAN and automatic mounting remain unverified. [Reproduce the test on Windows](docs/validation.md#reproduce-on-windows).
-- **Experimental:** Split storage, online expansion and Btrfs block deduplication have [isolated local tests](docs/validation.md), not production storage validation.
+- **Windows:** On a private test build, [four Unraid mappings](docs/validation.md#windows-reclaim-on-four-unraid-mappings) each reclaimed 1 GiB after file deletion, before manual ReTrim. Sparse creation alone does not guarantee reclaim. The PC [reconnected automatically after reboot](docs/validation.md#windows-restart-with-probes-enabled). After explicit logout and a [container restart](docs/validation.md#clean-container-restart-with-a-saved-windows-target), we reconnected manually.
+- **Linux:** Both [Debian 13 on VM loopback](docs/validation.md#debian-kernel-initiator-test) and [Ubuntu 24.04 in a VM connected to Unraid](docs/validation.md#ubuntu-kernel-initiator-on-unraid) passed ext4 I/O, `fstrim`, offline expansion and automatic login after reboot. Ubuntu also mounted by UUID at boot. The guest used NAT and a non-default iSCSI port, not a separate physical Linux PC. [Reproduce the Debian test on Windows](docs/validation.md#reproduce-on-windows).
+- **Experimental:** In [one Windows trial on Unraid](docs/validation.md#windows-split-disk-on-two-unraid-filesystems), a split disk grew from 9 to 12 GiB while connected. We extended NTFS separately and verified the data after restart. A separate [Unraid Btrfs trial](docs/validation.md#btrfs-sharing-and-schedules-on-unraid) verified shared blocks, independent writes, login priority and scheduled runs on one directly mounted pool.
 
 </details>
 
-## Install on Unraid
+## Install with Docker
 
-Already installed? [Create your first disk](#create-your-first-disk). There is no Community Apps listing yet.
+These examples use Bash and Docker Engine on an x86-64 Linux host. Unraid was one [test environment](docs/validation.md#candidate-gui-trial), not a requirement. Already running TgtDock? [Create your first disk](#create-your-first-disk).
 
 ### 1. Choose an image
 
-Check [Docker Hub tags](https://hub.docker.com/r/ahhgo326/tgtdock/tags) for a published `linux/amd64` version. In step 2, set **Repository** to `ahhgo326/tgtdock:VERSION`, replacing `VERSION` with the exact version number. Skip tags ending in `-source`: they contain source files, not the server. There is no `latest` tag.
+Choose a `linux/amd64` runtime from [Docker Hub](https://hub.docker.com/r/ahhgo326/tgtdock/tags). Replace `VERSION` with its exact tag. There is no `latest` tag. Tags ending in `-source` contain sources, not the server.
 
-**No runtime tag yet?** Keep `tgtdock:local` in the template. Download the source and run this on Unraid from the folder containing `Dockerfile` with BuildKit enabled.
+```sh
+export TGTDOCK_IMAGE=ahhgo326/tgtdock:VERSION
+```
+
+**Building instead?** From a trusted [GitHub checkout](https://github.com/N0Works/TgtDock), run this in the directory containing `Dockerfile` with BuildKit enabled:
 
 ```sh
 docker build -t tgtdock:local .
+export TGTDOCK_IMAGE=tgtdock:local
 ```
 
 <details>
-<summary>Build on another computer for x86-64 Unraid</summary>
+<summary>Build on another computer for an x86-64 Linux host</summary>
 
 On the build machine:
 
@@ -51,17 +56,55 @@ Copy `tgtdock.tar` to the server. From the folder containing the archive, run:
 
 ```sh
 docker load -i tgtdock.tar
+export TGTDOCK_IMAGE=tgtdock:local
 ```
-
-Leave **Repository** set to `tgtdock:local` after importing the archive.
 
 </details>
 
 ### 2. Configure the container
 
-Copy [my-tgtdock.xml](unraid/my-tgtdock.xml) to `/boot/config/plugins/dockerMan/templates-user/` on the server. In Unraid, choose **Docker → Add Container → TgtDock**.
+Prepare two separate private directories on persistent storage. For a **new installation only**, create them under `/srv` as follows. Stop if the parent already exists. Do not reset permissions on existing data.
 
-Reserve stable addresses for the server and the PC. **Both IPv4 fields below refer to Unraid.** You’ll enter the PC’s address when you create a disk.
+```sh
+sudo mkdir -m 700 /srv/tgtdock &&
+  sudo install -d -m 700 -o 99 -g 100 /srv/tgtdock/config /srv/tgtdock/disks
+```
+
+The image runs as `99:100`. Keep `/config` (database, credentials and certificate) and `/disks` (disk images) writable by that account and out of network shares. Check the intended filesystems are mounted before every start. Use storage that supports sparse files.
+
+Replace both addresses with **local IPv4 addresses of the Docker host**, not the PC. They can be the same on a trusted LAN. Host networking uses TCP `8326` for HTTPS and `3260` for iSCSI directly. Do not add `-p` or `ports:`. To change ports, set `WEB_PORT` and `ISCSI_PORT` in the container environment (1024–65535).
+
+In the same Bash session, enter a random setup code of at least 16 characters from a password manager. Keep it for step 3. Docker administrators can read container environment variables. Do not save the code in the repository or `.env`.
+
+```sh
+export WEB_IP=192.168.1.10 ISCSI_IP=192.168.1.10
+read -rsp 'SETUP_CODE: ' SETUP_CODE && export SETUP_CODE; echo
+```
+
+Choose **one** method. Do not share these directories between instances.
+
+**Docker Run**
+
+```sh
+docker run -d --name tgtdock --network host \
+  --cap-drop ALL --security-opt no-new-privileges=true --stop-timeout 60 \
+  --mount type=bind,src=/srv/tgtdock/config,dst=/config \
+  --mount type=bind,src=/srv/tgtdock/disks,dst=/disks \
+  -e WEB_IP -e ISCSI_IP -e SETUP_CODE "$TGTDOCK_IMAGE"
+docker logs tgtdock
+```
+
+**Docker Compose** — run from the directory containing [compose.yaml](compose.yaml) from the same revision:
+
+```sh
+docker compose up -d
+docker compose logs tgtdock
+```
+
+<details>
+<summary>Optional: existing Unraid hosts</summary>
+
+If using the [example template](unraid/my-tgtdock.xml) instead, set **Repository** to the chosen runtime. Both IPv4 fields refer to the server. Enter the PC’s address later.
 
 | Template field | What to enter |
 | --- | --- |
@@ -76,10 +119,12 @@ Reserve stable addresses for the server and the PC. **Both IPv4 fields below ref
 - **Network:** Both addresses can be the same on a private LAN. Do not use `0.0.0.0`. Keep `host` networking and choose available ports.
 - **Permissions:** Leave **Privileged** off. The template drops all capabilities and needs neither host devices nor the Docker socket.
 
+</details>
+
 <details>
 <summary>Use more than one storage location</summary>
 
-Add another **Path** from a separate directory to `/disks/ssd` or `/disks/nvme`. A subdirectory alone does not count as another mapping.
+Add another bind mount from a separate directory to `/disks/ssd` or `/disks/nvme`. A subdirectory alone does not count as another mapping.
 
 Use ASCII letters, digits, `_` or `-` for the name. `default` is reserved.
 
@@ -87,22 +132,27 @@ Use ASCII letters, digits, `_` or `-` for the name. `default` is reserved.
 
 ### 3. Create the administrator
 
-1. Start the container. Open `https://<WEB_IP>:<WEB_PORT>/` (default port `8326`). Adjust the Unraid WebUI shortcut if you changed the address or port.
-2. TgtDock generates a self-signed certificate on first start. **Before signing in**, compare the browser’s SHA-256 fingerprint with the result of this command on the server. Substitute your actual configuration path.
+1. Open `https://<WEB_IP>:<WEB_PORT>/` (default port `8326`).
+2. TgtDock creates a self-signed certificate on first start. **Before accepting the warning or entering credentials**, check the container logs from a trusted Docker session (on Unraid, **Docker → TgtDock → Logs**). Compare the latest `WebUI certificate SHA-256:` value with the **certificate** fingerprint in the browser’s certificate viewer, not the public key fingerprint. All 64 hexadecimal digits must match, ignoring case and separators. If you cannot verify a match, stop.
+
+   On older builds without this log entry, check the certificate on the server instead. Substitute your configuration path.
 
    ```sh
-   openssl x509 -in /mnt/user/appdata/tgtdock/.tgtdock/cert.pem -noout -fingerprint -sha256
+   sudo openssl x509 -in /srv/tgtdock/config/.tgtdock/cert.pem -noout -fingerprint -sha256
    ```
 
 3. Enter the **Setup code** and create a separate **administrator password** (12–128 UTF-8 bytes).
-4. **Before connecting a PC**, clear `SETUP_CODE` in the Unraid template and choose **Apply**. Anyone with Docker or template access may be able to read it.
+4. **Before connecting a PC**, run `unset SETUP_CODE` and recreate the container with the same image and both mounts. Restarting alone retains the code. Verify the fingerprint again, sign in with the administrator password and confirm the setup reminder is gone.
+   - **Docker Run:** For the new, unused container only, run `docker stop tgtdock && docker rm tgtdock`, then repeat `docker run` without `-e SETUP_CODE`. Keep both host directories intact.
+   - **Compose:** Run `docker compose up -d --force-recreate` in the same session. Keep the image and IP variables set for future Compose commands.
+   - **Unraid template:** Clear the setup code and choose **Apply**. The output can reveal even a masked code. Keep it private.
 
 <details>
 <summary>Change languages or start TgtDock automatically</summary>
 
 - Choose **English** or **한국어** on the setup or sign-in screen or in the dashboard header. Korean is the initial choice only when it is the browser’s primary language. A manual choice persists per browser and management address unless local storage is blocked.
 - One administrator session can be active at a time. It expires after one hour.
-- Unraid’s **Docker → Autostart** starts the container with Docker. Make sure the storage mappings are available first. Automatic reconnection on the PC is a separate setting.
+- On Unraid, **Docker → Autostart** starts the container with Docker, not the array. If the array does not start automatically after a host reboot, check the disk assignments and start the array in **Main**. Verify the storage mappings and published targets before reconnecting. In the [host reboot test](docs/validation.md#planned-unraid-host-reboot), both targets returned automatically after array start. Windows needed a manual login after explicit logout.
 
 </details>
 
@@ -114,7 +164,7 @@ The **initiator IQN** identifies the PC. The **target IQN** identifies the disk.
 
 - **Windows**
   - Press `Win + R` and run `iscsicpl`. Under **Configuration → Initiator Name**, copy the full value starting with `iqn.`
-  - Run `ipconfig` and find the IPv4 address of the adapter that reaches Unraid.
+  - In **Settings → Network & internet**, open the active connection’s properties and find its IPv4 address, or run `ipconfig`. With NAT, use the source address seen by the server, not the VM’s private address. Several PCs can share that address, so also verify the initiator IQN.
 - **Linux**
   - Install `open-iscsi`, then copy only the value after `InitiatorName=` in `/etc/iscsi/initiatorname.iscsi`.
   - Run `ip -4 route get <ISCSI_IP>` with the storage server’s IP. Look for the address after `src`.
@@ -142,7 +192,7 @@ Press `Win + R` and run `iscsicpl` to open **iSCSI Initiator**. Copy the values 
    | Name | Replace the prefilled initiator IQN with the **CHAP username** from TgtDock. |
    | Target secret | The disk’s saved **CHAP secret**, not your administrator password. |
 
-5. Choose **OK** in both windows. Look for **Connected** in TgtDock. If you enabled reconnection, also check the IQN under **Favorite Targets**.
+5. Choose **OK** in both windows. Look for **Connected** in TgtDock. This confirms an iSCSI session, not that the disk is online or a volume is ready. If you enabled reconnection, also check the IQN under **Favorite Targets**.
 
 > [!CAUTION]
 > In Disk Management, match the disk number and capacity first. **Only initialize a new, empty test disk.** Never initialize or format an existing disk after reconnecting.
@@ -176,7 +226,7 @@ Check `systemctl is-enabled open-iscsi.service`. If disabled, review other autom
 UUID=<UUID> /mnt/storage ext4 _netdev,nofail 0 0
 ```
 
-`_netdev` marks a network disk. `nofail` lets boot continue even if mounting fails. Run `sudo findmnt --verify` before rebooting. After reboot, use `findmnt --mountpoint /mnt/storage -o TARGET,UUID` with your own path. Otherwise writes may land on the local disk.
+`_netdev` marks a network disk. `nofail` lets boot continue even if mounting fails, but Open-iSCSI may still spend time trying to log in. Run `sudo findmnt --verify` before rebooting. After reboot, use `findmnt --mountpoint /mnt/storage -o TARGET,UUID` with your own path. Otherwise writes may land on the local disk.
 
 </details>
 
@@ -187,15 +237,15 @@ UUID=<UUID> /mnt/storage ext4 _netdev,nofail 0 0
 | Dashboard won’t open | Container status and logs → server address → HTTPS port `8326` |
 | Cannot add a portal | Use the storage address and iSCSI port `3260`, not the management port. |
 | No targets listed | Disk published → PC address and initiator IQN match → refresh the portal |
-| CHAP login fails | Replace the PC’s IQN in **Name** with the disk’s CHAP username. |
+| CHAP login fails | Use the disk’s CHAP username in **Name**, not the PC’s IQN. Check **Target secret** for the saved 12–16 ASCII letters or digits, with no spaces. |
 
-If you changed the ports, use the values from the template instead of these defaults.
+If you changed the ports, use the values configured on the container instead of these defaults.
 
 <details>
-<summary>The Unraid server address changed</summary>
+<summary>The server address changed</summary>
 
 1. If a write was interrupted, read the recovery steps below first. Disconnect all clients safely. Never remove an active portal.
-2. Reserve the new address. In **Docker → TgtDock → Edit**, update only the affected `WEB_IP` and/or `ISCSI_IP`. Keep the original directory mappings. Apply and confirm the container starts.
+2. Reserve the new address. Update the affected `WEB_IP` or `ISCSI_IP` and recreate the stopped container with the original directory mappings. Confirm it starts.
 3. Changing the management address does not replace the certificate. If the IP no longer matches, stop before signing in and verify the server independently.
 4. To regenerate the built-in certificate, disconnect clients and stop the container. Securely back up and move **both** `cert.pem` and `key.pem` out of the server directory mapped to `/config/.tgtdock`. Leave the directory and database intact. Restart and [verify the new fingerprint](#3-create-the-administrator).
 5. If the storage address changed, add the new portal on the PC. Verify the original target IQN and Favorite Targets. Retire the old portal only if no other targets use it.
@@ -213,7 +263,9 @@ $target = 'iqn.2026-01.local.tgtdock:0123456789abcdef0123456789abcdef'
 .\windows\TgtDock.ps1 -Action Refresh -Portal $portal -Target $target
 ```
 
-`Refresh` refreshes a registered portal only if the target is missing. Add a missing portal first. The helper never logs in or disconnects a session.
+`Refresh` updates the registered IP **and port** once, only if the exact IQN is missing. If two portals share an IP, use the port shown for this disk. Keep the other registration. If the portal is missing, add it first. The helper never logs in or disconnects a session.
+
+Windows can list the same target under different ports on one IP. Both commands stop if Windows cannot confirm a single address and port for that IQN. Compare all three values with the disk panel before proceeding. A failed check does not mean the disk is safe to remove.
 
 **After disconnecting**, check for a remaining target connection, session or iSCSI disk. The helper checks up to 16 times at one-second intervals.
 
@@ -221,14 +273,16 @@ $target = 'iqn.2026-01.local.tgtdock:0123456789abcdef0123456789abcdef'
 .\windows\TgtDock.ps1 -Action CheckLogout -Portal $portal -Target $target
 ```
 
-If the connection persists, check for open files and automatic login. Do not force removal.
+- **Disk busy:** Close apps and open files. Wait for writes to finish and check automatic login. If Windows still refuses logout, match the target IQN, LUN 1 and disk serial. Only after a clean volume dismount, take that disk alone offline in Disk Management and retry disconnecting. If identification or dismount fails, stop. Never force removal.
+- **Connected but no volume:** Login does not mean the disk is online. Recheck the same identifiers before bringing that disk online. Verify the original partitions, filesystem and files. Do not initialize or format it.
 
 </details>
 
 <details>
 <summary>A write was interrupted, storage is read-only or the disk needs review</summary>
 
-- **Interrupted write:** Pause new writes. Keep other clients off the disk. Restore the original target and let the original client resolve pending I/O. Check storage events, the volume and affected files against backups or known hashes. Reconcile uncertain writes in the application. Never blindly replay them or shorten system-wide timeouts.
+- **Interrupted write:** Pause new writes. Keep other clients off the disk. Restore the original target and let the original client resolve pending I/O. Check storage events, the volume and affected files against backups or known hashes. Reconcile uncertain writes in the application. A [failed write across split parts](docs/validation.md#isolated-interruption-and-recovery-trial) can change the first part but leave the next one untouched. Check both sides of the boundary before retrying. Never blindly replay writes or shorten system-wide timeouts.
+- **Interrupted deletion:** TgtDock will not retry deletion automatically. Keep the configuration, surviving files and backups together. Do not recreate missing parts or edit the database. A remaining disk entry does not mean its data still exists. With all clients disconnected and TgtDock stopped, preserve the failed set. Follow the [isolated restore procedure](docs/validation.md#live-mount-change-and-cold-restore) using configuration and **all** mappings from one verified pre-deletion backup. Rolling back also affects unrelated disks.
 - **Read-only:** Restore the original mount and write permissions. Even if other locations still work, disconnect all clients before restarting.
 - **Needs review:** After interrupted single RAW creation or growth, startup can return the disk to **Offline** only if its identity and size match. Verify the final size before publishing. If still blocked, keep the original files and configuration together. Check logs and consistent backups. Do not edit SQLite or recreate the disk.
 
@@ -264,7 +318,10 @@ Refreshing or stopping comparison returns to inventory. Compare again after chan
 
 In **Expand disk**, enter the new **total size**, not the amount to add. Growth is irreversible. Disconnect and unpublish single RAW disks first.
 
-Split disks can stay connected while TgtDock appends parts without moving existing data. If needed, choose **Action → Rescan Disks** in Windows Disk Management or rescan the correct SCSI disk on Linux. Verify identity and size, then extend the partition and filesystem on the PC. Never reinitialize the disk.
+- **Windows:** Online split expansion is experimental. TgtDock appends parts without moving existing data. If needed, choose **Action → Rescan Disks** in Disk Management.
+- **Linux:** Online split expansion has not been verified. If connected, unmount all filesystems on this disk and log out of the target. Stop if the disk is busy. Unpublish the disk, expand it offline, then publish and reconnect.
+
+On either client, verify the disk identity and new size before extending the partition and filesystem. Never reinitialize the disk.
 
 If growth was interrupted, check the dashboard before retrying. Before the new layout is saved, restart restores the old capacity; unused files may remain. A saved layout never shrinks automatically. If live and saved sizes differ, stop writes, disconnect safely, unpublish and republish.
 

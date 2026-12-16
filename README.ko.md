@@ -2,9 +2,9 @@
 
 [English](README.md) · **한국어**
 
-**Unraid에 가상 디스크를 만들고 PC에서 iSCSI로 연결하세요.** Windows에서는 공유 폴더가 아닌 새 디스크로 보입니다. 데이터는 Unraid에 파일로 저장됩니다.
+**Docker 서버에 가상 디스크를 만들고 PC에서 iSCSI로 연결하세요.** TgtDock은 디스크 데이터를 서버에 파일로 저장합니다. 웹 대시보드에서 연결을 관리하고 Windows 디스크 관리에서 일반 디스크처럼 사용할 수 있습니다.
 
-[설치](#unraid에-설치하기) · [첫 디스크](#첫-디스크-만들기) · [Windows](#windows에서-연결하기) · [Linux](#linux에서-연결하기) · [문제 해결](#문제-해결)
+[설치](#docker로-설치하기) · [첫 디스크](#첫-디스크-만들기) · [Windows](#windows에서-연결하기) · [Linux](#linux에서-연결하기) · [문제 해결](#문제-해결)
 
 > [!WARNING]
 > **시험 버전입니다. 지워져도 되는 데이터만 사용하세요.** 디스크 하나에는 PC 한 대만 연결하세요.
@@ -17,28 +17,33 @@
 <details>
 <summary>어디까지 테스트했나요?</summary>
 
-- **Windows:** [Unraid에서 직접 연결한 풀 한 곳](docs/validation.md#unraid-and-windows-observations)에서 공간 회수와 컨테이너 재시작 후 수동 재연결을 확인했습니다. PC 재부팅 후 자동 재연결은 아직 확인하지 않았습니다.
-- **Linux:** Debian 13 가상 머신 한 대에서 연결, ext4 읽기·쓰기, `fstrim`, 확장, 재부팅 후 자동 로그인을 확인했습니다. Ubuntu와 별도 PC에서의 연결, 자동 마운트는 확인하지 않았습니다. [테스트 환경](docs/validation.md#debian-kernel-initiator-test) · [Windows에서 테스트 재현하기](docs/validation.md#reproduce-on-windows)
-- **시험 기능:** 분할 저장, 연결 중 용량 확장, Btrfs 중복 제거는 격리된 로컬 환경에서만 테스트했습니다. [검증 조건과 남은 항목](docs/validation.md)을 확인하세요.
+- **Windows:** 비공개 테스트 빌드로 [Unraid 저장 경로 네 곳](docs/validation.md#windows-reclaim-on-four-unraid-mappings)을 확인했습니다. 네 곳 모두 파일을 삭제하자 수동으로 ReTrim을 실행하기 전에 1GiB씩 돌려받았습니다. 희소 파일을 만들 수 있어도 공간 회수가 보장되지는 않습니다. [PC를 재부팅했을 때는 자동으로 다시 연결됐고](docs/validation.md#windows-restart-with-probes-enabled), 로그아웃한 뒤 [컨테이너를 재시작했을 때는](docs/validation.md#clean-container-restart-with-a-saved-windows-target) 수동으로 연결했습니다.
+- **Linux:** [Debian 13 가상 머신의 루프백 연결](docs/validation.md#debian-kernel-initiator-test)과 [Ubuntu 24.04 가상 머신에서 Unraid로 연결한 환경](docs/validation.md#ubuntu-kernel-initiator-on-unraid)에서 ext4 읽기·쓰기, `fstrim`, 오프라인 확장, 재부팅 후 자동 로그인을 확인했습니다. Ubuntu에서는 UUID로 자동 마운트하는 것까지 확인했습니다. 별도 Linux PC 대신 NAT를 쓰는 가상 머신에서 기본값과 다른 iSCSI 포트로 연결했습니다. [Windows에서 Debian 테스트 재현하기](docs/validation.md#reproduce-on-windows)
+- **시험 기능:** [Unraid 실기 테스트](docs/validation.md#windows-split-disk-on-two-unraid-filesystems)에서 Windows에 연결한 채 분할 디스크를 9GiB에서 12GiB로 늘렸습니다. NTFS는 Windows에서 따로 확장했고, 컨테이너를 재시작한 뒤에도 데이터가 그대로였습니다. [Btrfs 풀 한 곳을 직접 연결한 테스트](docs/validation.md#btrfs-sharing-and-schedules-on-unraid)에서는 중복 제거 후 한쪽 파일만 수정해도 다른 파일은 그대로였습니다. 로그인 우선 처리와 예약 실행도 확인했습니다.
 
 </details>
 
-## Unraid에 설치하기
+## Docker로 설치하기
 
-이미 설치했다면 [첫 디스크 만들기](#첫-디스크-만들기)로 넘어가세요. 아직 Community Apps에는 등록하지 않았습니다.
+아래 예제는 x86-64 Linux 서버에서 Bash와 Docker Engine을 사용합니다. Unraid는 [시험 환경](docs/validation.md#candidate-gui-trial) 중 하나로, 설치에 꼭 필요하지는 않습니다. 이미 설치했다면 [첫 디스크 만들기](#첫-디스크-만들기)로 넘어가세요.
 
 ### 1. 이미지 선택
 
-[Docker Hub 태그 목록](https://hub.docker.com/r/ahhgo326/tgtdock/tags)에서 `linux/amd64`용 버전을 확인하세요. 2단계에서 **Repository**에 `ahhgo326/tgtdock:VERSION`을 입력하고 `VERSION`을 실제 버전 번호로 바꾸세요. `-source`로 끝나는 태그는 설치용이 아니라 소스 보관용입니다. `latest` 태그는 제공하지 않습니다.
+[Docker Hub 태그 목록](https://hub.docker.com/r/ahhgo326/tgtdock/tags)에서 `linux/amd64`용 이미지를 고르고 `VERSION`을 실제 태그로 바꾸세요. `latest` 태그는 제공하지 않습니다. `-source`로 끝나는 태그는 소스 보관용입니다.
 
-**아직 설치용 태그가 없다면** 템플릿의 `tgtdock:local`을 그대로 두세요. 소스를 내려받고 Unraid 서버에서 `Dockerfile`이 있는 폴더를 열어 다음 명령을 실행하세요. Docker BuildKit이 필요합니다.
+```sh
+export TGTDOCK_IMAGE=ahhgo326/tgtdock:VERSION
+```
+
+**직접 빌드하려면** [GitHub 저장소](https://github.com/N0Works/TgtDock)에서 신뢰할 수 있는 버전을 내려받고 `Dockerfile`이 있는 폴더에서 다음 명령을 실행하세요. Docker BuildKit이 필요합니다.
 
 ```sh
 docker build -t tgtdock:local .
+export TGTDOCK_IMAGE=tgtdock:local
 ```
 
 <details>
-<summary>다른 PC에서 빌드해 x86-64 Unraid로 옮기기</summary>
+<summary>다른 PC에서 빌드해 x86-64 Linux 서버로 옮기기</summary>
 
 빌드할 PC에서 실행하세요.
 
@@ -51,17 +56,55 @@ docker save -o tgtdock.tar tgtdock:local
 
 ```sh
 docker load -i tgtdock.tar
+export TGTDOCK_IMAGE=tgtdock:local
 ```
-
-이미지를 불러온 뒤에도 **Repository**는 `tgtdock:local`로 두세요.
 
 </details>
 
 ### 2. 컨테이너 설정
 
-[my-tgtdock.xml](unraid/my-tgtdock.xml)을 서버의 `/boot/config/plugins/dockerMan/templates-user/`에 복사하세요. Unraid에서 **Docker → Add Container → TgtDock**을 선택합니다.
+재부팅해도 데이터가 남는 저장소에 전용 폴더 두 개를 준비하세요. 아래 명령은 **새로 설치할 때만** 사용하세요. `/srv/tgtdock`이 이미 있다면 멈추고 경로를 확인하세요. 기존 데이터의 권한을 일괄 변경하지 마세요.
 
-공유기에서 **서버와 PC의 IP를 각각 고정**해 두세요. 아래 두 IPv4 항목에는 모두 **Unraid 서버 주소**를 넣습니다. PC 주소는 디스크를 만들 때 입력합니다.
+```sh
+sudo mkdir -m 700 /srv/tgtdock &&
+  sudo install -d -m 700 -o 99 -g 100 /srv/tgtdock/config /srv/tgtdock/disks
+```
+
+컨테이너는 UID `99`, GID `100`으로 실행합니다. 이 계정이 `/config`(데이터베이스, 인증 정보, 인증서)와 `/disks`(디스크 이미지)에 쓸 수 있어야 합니다. 두 폴더는 네트워크로 공유하지 마세요. 희소 파일을 지원하는 저장소를 쓰고 컨테이너를 시작할 때마다 올바른 저장소가 마운트됐는지 확인하세요.
+
+아래 두 주소를 PC가 아닌 **Docker 서버의 IPv4 주소**로 바꾸세요. 신뢰할 수 있는 사설망에서는 같은 주소를 써도 됩니다. 호스트 네트워크에서 HTTPS는 TCP `8326`, iSCSI는 TCP `3260`을 직접 사용합니다. `-p`나 `ports:`를 추가하지 마세요. 포트를 바꾸려면 컨테이너 환경 변수 `WEB_PORT`와 `ISCSI_PORT`에 1024~65535 사이의 값을 지정하세요.
+
+같은 Bash 창에서 아래 명령을 실행하세요. 비밀번호 관리자로 만든 16자 이상의 무작위 설정 코드를 입력하고 3단계까지 보관하세요. Docker 관리자는 컨테이너 환경 변수를 볼 수 있습니다. 설정 코드는 저장소나 `.env`에 남기지 마세요.
+
+```sh
+export WEB_IP=192.168.1.10 ISCSI_IP=192.168.1.10
+read -rsp 'SETUP_CODE: ' SETUP_CODE && export SETUP_CODE; echo
+```
+
+아래에서 **한 가지 방법만** 선택하세요. 여러 컨테이너가 같은 폴더를 함께 쓰면 안 됩니다.
+
+**Docker Run**
+
+```sh
+docker run -d --name tgtdock --network host \
+  --cap-drop ALL --security-opt no-new-privileges=true --stop-timeout 60 \
+  --mount type=bind,src=/srv/tgtdock/config,dst=/config \
+  --mount type=bind,src=/srv/tgtdock/disks,dst=/disks \
+  -e WEB_IP -e ISCSI_IP -e SETUP_CODE "$TGTDOCK_IMAGE"
+docker logs tgtdock
+```
+
+**Docker Compose** — 같은 버전의 [compose.yaml](compose.yaml)이 있는 폴더에서 실행하세요.
+
+```sh
+docker compose up -d
+docker compose logs tgtdock
+```
+
+<details>
+<summary>Unraid를 사용 중이라면</summary>
+
+위 명령 대신 [예제 템플릿](unraid/my-tgtdock.xml)을 쓴다면 **Repository**에 선택한 이미지 이름과 태그를 입력하세요. IPv4 두 항목에는 모두 서버 주소를 넣습니다. PC 주소는 디스크를 만들 때 입력합니다.
 
 | 템플릿 항목 | 입력할 값 |
 | --- | --- |
@@ -76,10 +119,12 @@ docker load -i tgtdock.tar
 - **네트워크:** 사설망 하나를 쓴다면 두 IP가 같아도 됩니다. `0.0.0.0`은 쓸 수 없습니다. `host` 모드를 유지하고 사용 중인 포트와 겹치지 않게 하세요.
 - **권한:** `Privileged`는 끈 상태로 두세요. 호스트 장치나 Docker 소켓을 연결할 필요가 없습니다.
 
+</details>
+
 <details>
 <summary>저장소를 두 곳 이상 쓰려면</summary>
 
-템플릿에 **Path**를 추가해 다른 전용 폴더를 `/disks/ssd`나 `/disks/nvme`에 연결하세요. `/disks` 아래에 폴더만 만들면 별도 저장소로 인식하지 않습니다.
+다른 전용 폴더를 `/disks/ssd`나 `/disks/nvme`에 별도로 바인드 마운트하세요. `/disks` 아래에 폴더만 만들면 별도 저장소로 인식하지 않습니다.
 
 이름에는 영문자, 숫자, `_`, `-`만 쓸 수 있습니다. `default`는 기본 저장소 이름입니다.
 
@@ -87,22 +132,27 @@ docker load -i tgtdock.tar
 
 ### 3. 관리자 계정 만들기
 
-1. 컨테이너를 시작하고 `https://<WEB_IP>:<WEB_PORT>/`를 여세요. 기본 포트는 `8326`입니다. 주소나 포트를 바꿨다면 Unraid의 WebUI 바로가기도 확인하세요.
-2. 처음에는 자체 서명 인증서를 만듭니다. **로그인하기 전에** 서버에서 아래 명령을 실행해 브라우저의 SHA-256 지문과 대조하세요. 경로는 실제 설정 폴더에 맞추세요.
+1. `https://<WEB_IP>:<WEB_PORT>/`를 여세요. 기본 포트는 `8326`입니다.
+2. 처음 시작할 때 자체 서명 인증서를 만듭니다. **인증서 경고를 넘기거나 설정 코드와 비밀번호를 입력하기 전에** 신뢰할 수 있는 Docker 관리 환경에서 위 명령으로 컨테이너 로그를 확인하세요. Unraid에서는 **Docker → TgtDock → 로그**를 여세요. 가장 최근의 `WebUI certificate SHA-256:` 값과 브라우저에 표시된 **인증서** 지문을 대조하세요. 공개 키 지문과는 다릅니다. 대소문자와 구분자를 제외한 16진수 64자리가 모두 일치해야 합니다. 일치 여부를 확인할 수 없으면 더 진행하지 마세요.
+
+   로그에 지문이 없는 이전 버전이라면 서버에서 아래 명령으로 확인하세요. 경로는 실제 설정 폴더에 맞추세요.
 
    ```sh
-   openssl x509 -in /mnt/user/appdata/tgtdock/.tgtdock/cert.pem -noout -fingerprint -sha256
+   sudo openssl x509 -in /srv/tgtdock/config/.tgtdock/cert.pem -noout -fingerprint -sha256
    ```
 
 3. **설정 코드**를 입력하고 별도의 **관리자 비밀번호**를 만드세요. 길이는 UTF-8 기준 12~128바이트입니다.
-4. **PC를 연결하기 전에** Unraid 템플릿에서 `SETUP_CODE`를 지우고 **Apply**를 누르세요. Docker 설정에 접근할 수 있는 사람은 이 값을 볼 수 있습니다.
+4. **PC를 연결하기 전에** `unset SETUP_CODE`를 실행하고 같은 이미지와 두 폴더로 컨테이너를 다시 만드세요. 재시작만 하면 코드가 남습니다. 인증서 지문을 다시 대조하고 관리자 비밀번호로 로그인한 뒤 설정 코드 안내가 사라졌는지 확인하세요.
+   - **Docker Run:** 방금 만든 미사용 컨테이너에만 `docker stop tgtdock && docker rm tgtdock`을 실행하세요. 두 폴더는 그대로 두고 위 `docker run` 명령에서 `-e SETUP_CODE`만 빼고 다시 실행하세요.
+   - **Compose:** 같은 창에서 `docker compose up -d --force-recreate`를 실행하세요. 이후에도 Compose 명령을 실행할 때 이미지와 IP 환경 변수가 필요합니다.
+   - **Unraid 템플릿:** 설정 코드를 지우고 **Apply**를 누르세요. 입력란에서 가려진 코드도 결과에 그대로 나올 수 있으니 이 화면은 공유하지 마세요.
 
 <details>
 <summary>언어 전환과 자동 시작</summary>
 
 - 초기 설정, 로그인 또는 대시보드 상단에서 **한국어**와 **English**를 바꿀 수 있습니다. 처음에는 브라우저의 기본 언어가 한국어일 때만 한국어로 열립니다. 선택은 현재 브라우저에 저장되며 저장을 차단하면 새로 고칠 때까지 유지됩니다.
 - 관리자 로그인은 한 번에 한 세션만 허용하며 한 시간 동안 유효합니다.
-- Unraid의 **Docker → Autostart**는 컨테이너를 시작하는 설정입니다. 먼저 저장소가 준비돼 있어야 합니다. PC의 자동 재연결은 따로 설정하세요.
+- Unraid에서 **Docker → Autostart**는 Docker가 실행될 때 컨테이너를 시작하는 설정입니다. 어레이는 따로 시작해야 할 수 있습니다. 재부팅 후 어레이가 멈춰 있으면 **Main**에서 디스크 배정을 확인한 뒤 어레이를 시작하세요. 저장소와 대상 게시 상태를 확인하고 PC를 연결하세요. [Unraid 재부팅 테스트](docs/validation.md#planned-unraid-host-reboot)에서는 어레이를 시작하자 두 대상이 자동으로 게시됐습니다. 미리 로그아웃한 Windows에서는 수동으로 다시 연결했습니다.
 
 </details>
 
@@ -114,7 +164,7 @@ docker load -i tgtdock.tar
 
 - **Windows**
   - `Win + R` → `iscsicpl` → **구성 → 초기자 이름**에서 `iqn.`으로 시작하는 값을 복사하세요.
-  - `ipconfig`를 실행해 Unraid와 통신하는 어댑터의 IPv4 주소를 확인하세요.
+  - **설정 → 네트워크 및 인터넷**에서 사용 중인 연결의 속성을 열거나 `ipconfig`를 실행해 IPv4 주소를 확인하세요. NAT 환경에서는 가상 머신 내부 주소가 아니라 서버에서 보이는 접속 주소를 입력하세요. 여러 PC가 같은 주소를 쓸 수 있으니 초기자 IQN도 꼭 확인하세요.
 - **Linux**
   - `open-iscsi`를 설치한 뒤 `/etc/iscsi/initiatorname.iscsi`에서 `InitiatorName=` 뒤의 값만 복사하세요.
   - `ip -4 route get <ISCSI_IP>`에 서버의 스토리지 IP를 넣어 실행하세요. `src` 뒤의 값이 PC 주소입니다.
@@ -142,7 +192,7 @@ docker load -i tgtdock.tar
    | 이름 | 미리 입력된 초기자 IQN을 지우고 대시보드의 **CHAP 이름** 입력 |
    | 대상 암호 | 디스크를 만들 때 저장한 **CHAP 비밀번호**. 관리자 비밀번호가 아닙니다. |
 
-5. 두 창에서 차례로 **확인**을 누르세요. 대시보드가 **연결됨**으로 바뀌는지 확인하세요. 자동 재연결을 선택했다면 **즐겨찾는 대상** 탭에서도 대상 IQN을 확인하세요.
+5. 두 창에서 차례로 **확인**을 누르세요. 대시보드의 **연결됨**은 iSCSI 연결을 뜻합니다. 디스크가 온라인인지, 볼륨을 쓸 수 있는지는 Windows에서 따로 확인하세요. 자동 재연결을 선택했다면 **즐겨찾는 대상** 탭에서도 대상 IQN을 확인하세요.
 
 > [!CAUTION]
 > Windows 디스크 관리에서 번호와 용량을 대조한 뒤 **방금 만든 빈 테스트 디스크만** 초기화하세요. 다시 연결한 디스크에 데이터가 있다면 초기화하거나 포맷하지 마세요.
@@ -176,7 +226,7 @@ Debian과 Ubuntu는 시험 지원합니다. `open-iscsi`와 커널의 `iscsi_tcp
 UUID=<UUID> /mnt/storage ext4 _netdev,nofail 0 0
 ```
 
-`_netdev`는 네트워크 디스크임을 표시합니다. `nofail`을 쓰면 마운트에 실패해도 부팅이 계속됩니다. 재부팅 전에는 `sudo findmnt --verify`, 부팅 후에는 `findmnt --mountpoint /mnt/storage -o TARGET,UUID`로 확인하세요. 마운트되지 않은 경로에 쓰면 로컬 디스크에 저장됩니다.
+`_netdev`는 네트워크 디스크임을 표시합니다. `nofail`을 쓰면 마운트에 실패해도 부팅은 계속되지만, Open-iSCSI가 로그인을 시도하는 동안 부팅이 늦어질 수 있습니다. 재부팅 전에는 `sudo findmnt --verify`, 부팅 후에는 `findmnt --mountpoint /mnt/storage -o TARGET,UUID`로 확인하세요. 마운트되지 않은 경로에 쓰면 로컬 디스크에 저장됩니다.
 
 </details>
 
@@ -187,15 +237,15 @@ UUID=<UUID> /mnt/storage ext4 _netdev,nofail 0 0
 | 관리 화면이 열리지 않음 | 컨테이너 실행 상태와 로그 → 서버 IP → HTTPS 포트 `8326` |
 | 포털을 추가할 수 없음 | 관리 포트가 아닌 스토리지 IP와 iSCSI 포트 `3260` 사용 여부 |
 | 대상 목록이 비어 있음 | 디스크 게시 여부 → PC의 IP와 초기자 IQN → 포털 새로 고침 |
-| CHAP 로그인 실패 | **이름**에 PC의 IQN 대신 CHAP 이름을 입력했는지 확인 |
+| CHAP 로그인 실패 | **이름**에는 PC의 IQN 대신 디스크의 CHAP 이름을 입력하세요. **대상 암호**는 저장해 둔 영문·숫자 12~16자입니다. 공백이 없는지 확인하세요. |
 
-포트를 변경했다면 기본값 대신 템플릿에 지정한 값을 사용하세요.
+포트를 변경했다면 기본값 대신 컨테이너에 지정한 값을 사용하세요.
 
 <details>
-<summary>Unraid 서버 IP가 바뀌었습니다</summary>
+<summary>서버 IP가 바뀌었습니다</summary>
 
 1. 쓰기 중에 끊겼다면 아래의 복구 절차를 먼저 확인하세요. 모든 PC의 연결을 안전하게 끊으세요. 사용 중인 포털을 제거하지 마세요.
-2. 새 주소를 고정하세요. **Docker → TgtDock → Edit**에서 변경된 `WEB_IP`와 `ISCSI_IP`만 수정하세요. 기존 폴더 경로는 유지하고 설정을 적용한 뒤 실행 상태를 확인하세요.
+2. 새 주소를 고정하고 변경된 `WEB_IP`나 `ISCSI_IP`를 수정하세요. 컨테이너를 중지한 뒤 기존 폴더 경로를 그대로 사용해 다시 만들고 실행 상태를 확인하세요.
 3. 관리 IP를 바꿔도 인증서는 자동으로 바뀌지 않습니다. 주소가 맞지 않으면 로그인을 멈추고 신뢰할 수 있는 다른 경로로 서버를 확인하세요.
 4. 자체 서명 인증서를 다시 만들려면 모든 연결을 끊고 컨테이너를 중지하세요. `/config/.tgtdock`에 해당하는 서버 폴더에서 `cert.pem`과 `key.pem`을 **둘 다** 안전하게 백업한 뒤 별도 보관 장소로 옮기세요. 폴더와 DB는 지우지 마세요. 재시작 후 [새 지문을 확인하세요](#3-관리자-계정-만들기).
 5. 스토리지 IP도 바뀌었다면 PC에 새 포털을 등록하세요. 기존 대상 IQN과 즐겨찾기를 확인하고, 이전 포털을 쓰는 다른 대상이 없을 때만 이전 포털을 제거하세요.
@@ -213,7 +263,9 @@ $target = 'iqn.2026-01.local.tgtdock:0123456789abcdef0123456789abcdef'
 .\windows\TgtDock.ps1 -Action Refresh -Portal $portal -Target $target
 ```
 
-`Refresh`는 대상이 보이지 않을 때만 기존 포털을 새로 고칩니다. 포털이 없다면 먼저 등록하세요. 도우미는 로그인하거나 연결을 끊지 않습니다.
+`Refresh`는 대상 IQN이 보이지 않을 때만 **IP와 포트가 모두 일치하는** 포털을 한 번 새로 고칩니다. IP가 같아도 다른 포털은 지우지 마세요. 해당 포털이 없다면 먼저 등록하세요. 도우미는 로그인하거나 연결을 끊지 않습니다.
+
+IP가 같으면 Windows에서 포트가 달라도 같은 대상이 보일 수 있습니다. 두 명령 모두 해당 IQN의 주소와 포트를 하나로 확인할 수 없거나 입력값과 다르면 중단합니다. 대시보드에서 디스크의 IQN, 주소, 포트를 다시 확인하세요. 확인에 실패했다면 디스크를 분리하지 마세요.
 
 **연결을 끊은 뒤에만** 다음 명령으로 대상, 세션, 디스크가 사라졌는지 확인하세요. 1초 간격으로 최대 16회 확인합니다.
 
@@ -221,14 +273,16 @@ $target = 'iqn.2026-01.local.tgtdock:0123456789abcdef0123456789abcdef'
 .\windows\TgtDock.ps1 -Action CheckLogout -Portal $portal -Target $target
 ```
 
-연결이 남아 있다면 열린 파일과 자동 재연결 설정을 확인하세요. 강제로 제거하지 마세요.
+- **디스크가 사용 중이라면** 앱과 파일을 닫고 쓰기가 끝날 때까지 기다리세요. 자동 재연결 설정도 확인하세요. 그래도 로그아웃할 수 없다면 대상 IQN, LUN 1, 디스크 일련번호를 대조하세요. 볼륨을 정상적으로 마운트 해제한 뒤에만 디스크 관리에서 해당 디스크를 오프라인으로 바꾸고 다시 연결을 끊으세요. 디스크를 구분할 수 없거나 마운트 해제에 실패하면 중단하세요. 강제로 제거하지 마세요.
+- **연결됐는데 볼륨이 보이지 않는다면** 디스크가 오프라인인지 확인하세요. 위 식별 정보가 일치할 때만 해당 디스크를 온라인으로 바꾸고 원래 파티션과 파일시스템, 파일을 확인하세요. 초기화하거나 포맷하지 마세요.
 
 </details>
 
 <details>
 <summary>쓰기가 중단됐거나 ‘읽기 전용’ 또는 ‘확인 필요’가 표시됩니다</summary>
 
-- **쓰기 중 연결 끊김:** 새 쓰기를 멈추고 다른 PC를 연결하지 마세요. 원래 대상과 PC에서 진행 중이던 작업이 끝날 때까지 기다리세요. 저장소 이벤트, 볼륨, 파일을 백업이나 해시와 대조하세요. 완료 여부를 모르면 앱에서 먼저 확인하세요. 쓰기를 무작정 반복하거나 시스템 전체의 제한 시간을 줄이지 마세요.
+- **쓰기 중 연결 끊김:** 새 쓰기를 멈추고 다른 PC를 연결하지 마세요. 원래 대상과 PC에서 진행 중이던 작업이 끝날 때까지 기다리세요. 저장소 이벤트, 볼륨, 파일을 백업이나 해시와 대조하세요. 쓰기가 끝났는지 불분명하면 앱에서 먼저 확인하세요. [두 조각에 걸친 쓰기가 실패하면](docs/validation.md#isolated-interruption-and-recovery-trial) 앞쪽 조각만 바뀔 수 있습니다. 다시 쓰기 전에 양쪽 데이터를 확인하세요. 쓰기를 무작정 반복하거나 시스템 전체의 제한 시간을 줄이지 마세요.
+- **삭제 중단:** TgtDock은 삭제를 자동으로 재시도하지 않습니다. 목록에 디스크가 남아 있어도 파일은 이미 삭제됐을 수 있습니다. 설정과 남은 파일, 백업을 함께 보관하세요. 사라진 조각을 새로 만들거나 데이터베이스를 직접 수정하지 마세요. 모든 연결을 끊고 TgtDock을 중지한 뒤 현재 상태를 보존하세요. [격리 복원 절차](docs/validation.md#live-mount-change-and-cold-restore)에 따라 삭제 전 같은 시점에 백업한 설정과 **모든 저장소**를 함께 복원하세요. 다른 디스크도 백업 시점으로 돌아갑니다.
 - **읽기 전용:** 원래 마운트와 쓰기 권한을 복구하세요. 다른 저장소가 정상이어도 재시작 전에는 모든 PC의 연결을 끊으세요.
 - **확인 필요:** 단일 RAW 생성·확장이 중단되면 파일 식별 정보와 크기가 맞을 때만 재시작 후 오프라인으로 돌아옵니다. 게시 전 최종 용량을 확인하세요. 계속 문제가 있으면 원본과 설정을 보존하고 로그와 백업을 확인하세요. SQLite를 직접 수정하거나 디스크를 다시 만들지 마세요.
 
@@ -264,7 +318,10 @@ $target = 'iqn.2026-01.local.tgtdock:0123456789abcdef0123456789abcdef'
 
 **디스크 확장**에는 늘릴 양이 아니라 **확장 후 전체 용량**을 입력하세요. 줄일 수는 없습니다. 단일 RAW 디스크는 먼저 연결을 끊고 게시를 해제하세요.
 
-분할 디스크는 연결 중에도 기존 조각을 옮기지 않고 새 조각을 추가합니다. 필요하면 Windows 디스크 관리에서 **동작 → 디스크 다시 검색**을 선택하거나 Linux에서 해당 SCSI 디스크를 다시 검색하세요. 디스크와 새 용량을 확인한 뒤 PC에서 파티션과 파일시스템을 확장하세요. 다시 초기화하지 마세요.
+- **Windows:** 연결 중 분할 디스크 확장은 시험 기능입니다. 기존 조각을 옮기지 않고 새 조각을 추가합니다. 새 용량이 보이지 않으면 디스크 관리에서 **동작 → 디스크 다시 검색**을 선택하세요.
+- **Linux:** 연결 중 분할 디스크 확장은 검증하지 않았습니다. 연결 중이라면 이 디스크의 모든 파일시스템을 마운트 해제하고 연결을 끊으세요. 디스크가 사용 중이면 여기서 멈추세요. 게시를 해제하고 오프라인 상태에서 확장한 뒤 다시 게시하고 연결하세요.
+
+두 운영체제 모두 디스크와 새 용량을 확인한 뒤 PC에서 파티션과 파일시스템을 확장하세요. 디스크를 다시 초기화하지 마세요.
 
 중단됐다면 바로 재시도하지 마세요. 새 구성을 저장하기 전이라면 재시작 시 기존 용량으로 돌아가며 사용하지 않은 파일이 남을 수 있습니다. 저장 후에는 자동으로 줄이지 않습니다. 표시 용량이 서로 다르면 쓰기를 멈추고 안전하게 연결을 끊은 뒤 게시를 해제하고 다시 게시하세요.
 

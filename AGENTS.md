@@ -1,6 +1,15 @@
 # TgtDock contributor guide
 
-TgtDock is a TGT-based iSCSI server and web dashboard for Unraid. The first client is Windows. Run `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings` on Linux. Use the Docker smoke tests in the validation plan for TGT changes. For the dashboard run `npm ci` and `npm run build` in `web/` with Node 24.
+TgtDock is a general-purpose, Docker-based iSCSI server and web dashboard built on TGT. The first client is Windows.
+
+## Distribution and validation scope
+
+- Distribute TgtDock through GitHub and Docker Hub. Users choose and configure their own Docker hosts. Unraid is one environment for hands-on validation, not a release target. Do not generalize its test results to other hosts.
+- Unless the user explicitly requests otherwise, do not propose or track Unraid Community Applications registration, Unraid-specific release preparation, or unassisted Unraid installation testing as release requirements, blockers, or next steps. This rule takes precedence over conflicting entries in existing checklists, validation plans, and handoff notes.
+
+## Verification
+
+Run `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings` on Linux. Use the Docker smoke tests in the validation plan for TGT changes. For the dashboard run `npm ci` and `npm run build` in `web/` with Node 24.
 
 ## Contributing
 

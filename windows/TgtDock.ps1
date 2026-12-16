@@ -15,11 +15,23 @@ $registered = @(Get-IscsiTargetPortal | Where-Object {
 })
 if ($registered.Count -ne 1) { throw 'Expected one registered portal. Check Discovery and the initiator address.' }
 function Find-Target {
-    Get-IscsiTarget -IscsiTargetPortal $registered[0] | Where-Object NodeAddress -eq $Target
+    $found = @(Get-IscsiTarget -IscsiTargetPortal $registered[0] | Where-Object NodeAddress -eq $Target)
+    if (!$found.Count) { return }
+
+    # Windows can return the same IQNs for every port on one IP. Check the target's own endpoint.
+    $rows = @(Get-CimInstance -Namespace root/wmi -ClassName MSiSCSIInitiator_TargetClass |
+        Where-Object TargetName -eq $Target)
+    $endpoints = @($rows | ForEach-Object PortalGroups | ForEach-Object Portals)
+    if ($rows.Count -ne 1 -or $endpoints.Count -ne 1 -or
+        $endpoints[0].Address -ne $address -or $endpoints[0].Port -ne [int]$port) {
+        throw 'Cannot verify one portal for this IQN. Check the address, port and target in TgtDock.'
+    }
+    $found
 }
 $match = @(Find-Target)
 if ($Action -eq 'Refresh' -and !$match.Count) {
-    Update-IscsiTargetPortal -InputObject $registered[0] | Out-Null
+    # The portal CIM key is the address alone; another port can share that IP.
+    Update-IscsiTargetPortal -TargetPortalAddress $address -TargetPortalPortNumber ([uint16]$port) | Out-Null
     $match = @(Find-Target)
 }
 if ($match.Count -ne 1) { throw 'Cannot identify one target on this portal. Check the IQN, publication and access policy.' }

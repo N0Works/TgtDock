@@ -1,0 +1,22 @@
+services:
+  tgtdock:
+    image: "${TGTDOCK_IMAGE:?Choose a versioned runtime or tgtdock:local}"
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges=true"]
+    stop_grace_period: 60s
+    environment:
+      WEB_IP: "${WEB_IP:?Set the management IPv4 address}"
+      ISCSI_IP: "${ISCSI_IP:?Set the storage IPv4 address}"
+      SETUP_CODE:
+    volumes:
+      - type: bind
+        source: /srv/tgtdock/config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/tgtdock/disks
+        target: /disks
+        bind:
+          create_host_path: false

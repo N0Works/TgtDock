@@ -1,3 +1,24 @@
+--- a/usr/iscsi/iscsi_tcp.c
++++ b/usr/iscsi/iscsi_tcp.c
+@@ -0,0 +1 @@
++/* Modified by TgtDock contributors, 2026-12-15 UTC: require an explicit portal. GPL-2.0-only. */
+@@ -447,10 +448,6 @@
+-	/* If we were passed any portals on the command line */
+-	if (portal_arguments)
+-		iscsi_param_parse_portals(portal_arguments, 1, 0);
+-
+-	/* if the user did not set a portal we default to wildcard
+-	   for ipv4 and ipv6
+-	*/
+-	if (list_empty(&iscsi_portals_list)) {
+-		iscsi_add_portal(NULL, ISCSI_LISTEN_PORT, 1);
+-	}
++	if (!portal_arguments ||
++	    iscsi_param_parse_portals(portal_arguments, 1, 0) ||
++	    list_empty(&iscsi_portals_list)) {
++		eprintf("No usable iSCSI portal\n");
++		return -1;
++	}
 --- a/usr/iscsi/iscsid.c
 +++ b/usr/iscsi/iscsid.c
 @@ -0,0 +1 @@

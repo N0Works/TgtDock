@@ -8,6 +8,7 @@ rust-version = "1.91"
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
+aws-lc-rs = { version = "1", default-features = false }
 axum = "0.8"
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 blake2 = "0.10"

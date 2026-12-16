@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-TgtDock is a source preview for disposable test data. There is no published container image or stable release.
+## v0.1.0-beta.1 — 2026-12-16
+
+This preview is for disposable test data only. It is not a stable release.
+
+### Added
+
+- Docker Run and Compose instructions for Linux x86-64 hosts with separate persistent configuration and disk directories.
+- A SHA-256 fingerprint of the dashboard's TLS certificate in the container log for first-use verification.
+- [Two-VM Debian validation](docs/validation.md#two-vm-debian-integrity-trial) of file integrity after clean logout, reconnection and container recreation, including the limits of the test.
+
+### Fixed
+
+- TGT now refuses to start if the requested iSCSI portal cannot bind instead of falling back to a wildcard listener.
+- The Windows helper checks the exact target IQN, IPv4 address and port and stops when it cannot verify a unique portal.
+- English and Korean dashboard instructions now explain container recreation when changing `SETUP_CODE`, address selection behind NAT and the offline expansion procedure for Linux.
+
+## v0.1.0-alpha.1 — 2026-12-15
+
+First preview with versioned runtime and corresponding source images on Docker Hub.
 
 ### Added
 

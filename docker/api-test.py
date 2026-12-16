@@ -20,6 +20,16 @@ for mount in ['/config', '/disks']:
     assert not any(Path(mount).iterdir())
 
 
+# Test tgtd directly: the manager's later portal check cannot rule out a transient wildcard bind.
+with socket.socket() as busy, tempfile.TemporaryDirectory() as work:
+    busy.bind(('127.0.0.1', 13260))
+    busy.listen(1)
+    for args in (['--iscsi', 'portal=127.0.0.1:13260'], ['--iscsi', 'nop_interval=10'], []):
+        result = subprocess.run(['tgtd', '-f', *args], timeout=5, capture_output=True,
+                                env=dict(os.environ, TGT_IPC_SOCKET=work+'/control'))
+        assert result.returncode > 0 and b'No usable iSCSI portal' in result.stderr, result.stderr
+print('PASS: occupied and missing iSCSI portals fail at startup without wildcard fallback')
+
 server = start(True)
 api('scan',401)
 api('images',401)
@@ -160,11 +170,12 @@ def io(*ops):
     subprocess.run(base + args + [opts], check=True, timeout=15)
 
 
-def wait_state(state):
-    for _ in range(50):
+def wait_state(state, timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if api('dashboard')['disks'][0]['state'] == state:
             return
-        time.sleep(.1)
+        time.sleep(.1 if timeout == 5 else .5)
     raise AssertionError('disk did not reach ' + state)
 
 
@@ -214,6 +225,55 @@ restored, = api('dashboard')['disks']
 assert restored['state'] == 'published' and restored['target'] == row['target']
 assert image.stat().st_ino == inode and image.stat().st_size == 2**30
 io('read -P 0 0 1M', 'read -P 0x6b 2M 1M', 'read -P 0x7c 4M 1M')
+
+# Pause only the loopback initiator: TCP still ACKs, but iSCSI NOP replies stop.
+def pause_client(pc):
+    wait_state('connected')
+    pc.send_signal(signal.SIGSTOP)
+    assert os.WIFSTOPPED(os.waitpid(pc.pid, os.WUNTRACED)[1])
+
+
+def client_sockets(pc):
+    # A transparent reconnect must not count as surviving a short pause.
+    return {s for f in Path(f'/proc/{pc.pid}/fd').iterdir()
+            if (s := os.readlink(f)).startswith('socket:')}
+
+
+with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as pc:
+    try:
+        pause_client(pc)
+        sockets = client_sockets(pc)
+        time.sleep(12)  # Miss one probe, then stay idle past the original expiry window.
+        pc.send_signal(signal.SIGCONT)
+        time.sleep(32)
+        assert sockets and client_sockets(pc) == sockets
+        assert api('dashboard')['disks'][0]['state'] == 'connected'
+        output, _ = pc.communicate(b'read -P 0x7c 4M 4k\nquit\n', timeout=8)
+        assert pc.returncode == 0 and b'read 4096/4096' in output, output
+    finally:
+        if pc.poll() is None:
+            pc.kill()
+wait_state('published')
+print('PASS: short pause and idle NOP replies preserved the same client socket and data')
+
+with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as pc:
+    try:
+        pause_client(pc)
+        since = time.monotonic()
+        other = ['iscsi-readcapacity16', '-i', client, 'iscsi://127.0.0.1/'+row['target']+'/1']
+        auth = dict(os.environ, LIBISCSI_CHAP_USERNAME=row['user'], LIBISCSI_CHAP_PASSWORD=secret)
+        assert subprocess.run(other, env=auth, capture_output=True, timeout=8).returncode != 0
+        assert api('dashboard')['disks'][0]['state'] == 'connected'
+        wait_state('published', timeout=50)
+        elapsed = time.monotonic() - since
+        assert 35 <= elapsed <= 50 and pc.poll() is None, elapsed
+        assert b'1073741824' in subprocess.check_output(other, env=auth, timeout=8)
+    finally:
+        if pc.poll() is None:
+            pc.kill()
+wait_state('published')
+io('read -P 0x7c 4M 1M')
+print(f'PASS: independent login blocked until silent session expired in {elapsed:.1f}s; data retained')
 
 # Drop the client's TCP connection without sending an iSCSI logout.
 with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as pc:

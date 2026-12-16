@@ -214,6 +214,8 @@ missing.unlink()
 held.rename(missing)
 change('publish', id=1)
 io('read -P 0x72 0 64k', f'read -P 0x61 {cut} 1024')
+# Renaming a part changes ctime; rescan it before measuring the RAW disk alone.
+assert optimize()['reused'] == 1
 # An ordinary RAW disk can share a block with a local part, not a remote one.
 change('create', name='Single', gib=1, location='default', client=client,
        ip='127.0.0.1', secret=key.read_text(), overcommit=True)
@@ -224,7 +226,7 @@ change('grow', 409, id=raw['id'], gib=2, overcommit=True)
 base, opts = iscsi(raw, key)
 io('write -P 0x37 0 64k', 'flush')
 mixed = optimize((1, raw['id']))
-assert mixed['matched'] == 65536, mixed
+assert mixed['scanned'] == mixed['matched'] == 65536, mixed
 io('write -P 0x40 0 64k', 'flush')
 change('unpublish', id=raw['id'])
 change('delete', id=raw['id'], confirm='Single')

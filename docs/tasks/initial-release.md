@@ -17,54 +17,66 @@
 
 ## Current position
 
-See [Linux client preview checks](../validation.md#linux-client-preview-checks), [WebUI language checks](../validation.md#webui-language-checks), [image review checks](../validation.md#image-review-checks), [local recovery checks](../validation.md#recovery-regression-checks) and [field observations](../validation.md#unraid-and-windows-observations). Next: verify the Windows helper and persistent login on a disposable client (1.2). Interrupted publication/removal, silent link loss, live mount changes and the remaining storage matrix are open. [Split image checks](../validation.md#split-image-checks) passed on two disposable WSL2 mounts; repeat on disposable Unraid direct mounts before relying on multiple disks. Verify [online split expansion](../validation.md#online-split-expansion) and guest volume growth on disposable Windows and Linux clients. Defer Unraid host reboot. Follow the [Docker Hub release checks](../validation.md#docker-hub-release-checks) before the first image release. Do not tag, publish images or deploy to Unraid without separate approval. Separately, repeat [Btrfs maintenance checks](../validation.md#btrfs-maintenance-checks) on a disposable Unraid direct mount, including authenticated login during analysis and optimization, per-disk cache reuse, idle scheduling and HDD standby, cache space pressure, unattended daily runs and recovery, before any support claim.
+**Preview only.** See [release readiness and supporting evidence](../validation.md#release-readiness-after-the-eleven-trials). TASKs 1 and 2 are complete, including [isolated mount replacement and backup recovery](../validation.md#live-mount-change-and-cold-restore). TASK 3 covers the [post-deployment Windows workflow](../validation.md#candidate-gui-trial) and [preview claims](../validation.md#support-claim-review). These checks do not certify every Docker host or authorize a stable release.
+
+**Next:** The [local regression](../validation.md#local-candidate-pair) covers the updated examples and dashboard. The [two-VM integrity trial](../validation.md#two-vm-debian-integrity-trial) used the preceding pair. Follow the [release handoff](release-handoff.md) for [CI and release checks](../validation.md#docker-hub-release-checks) on the reviewed revision.
+
+Keep fault injection isolated. Do not repurpose the active container, force logout or bypass the single-writer guard. Confirm zero sessions on both ends before maintenance. Review [site precautions](../validation.md#site-specific-precautions) before reuse. Deployment, tags and publication require separate approval.
 
 ## TASK 1. Prove TGT feasibility
 
-- [ ] **TASK 1 complete**
+- [x] **TASK 1 complete**
 
 ### Subtasks
 
 - [x] **1.1** Select a TGT build and verify runtime permissions and local management access.
-- [ ] **1.2** Test Windows discovery, disk I/O, and persistent reconnection.
-- [ ] **1.3** Measure sparse creation, hole punching, and Windows space reclaim for each proposed storage type.
+- [x] **1.2** Test Windows discovery, disk I/O, and persistent reconnection.
+  - [x] Verify discovery, CHAP login, NTFS I/O, controlled logout and manual reconnect with the original probe.
+  - [x] Verify boot login without intervention, disk availability and data integrity after Windows restart. Recovery was delayed.
+  - [x] Verify the probe settings on restored Unraid targets and the original NTFS probe after a controlled manual reconnect.
+  - [x] Recheck automatic recovery with probes enabled: TCP after 33.5 seconds, NTFS after 33.9 seconds, original probe hash verified.
+  - [x] Verify persistent recovery and probe integrity after a separate clean container restart. Registration persisted; recovery after explicit logout was manual.
+- [x] **1.3** Measure sparse creation, hole punching, and Windows space reclaim for each proposed storage type.
 
 ### Acceptance criteria
 
-- [ ] **1.A** The Windows test disk preserves its identity and data across restarts without privileged mode.
-- [ ] **1.B** Storage support claims distinguish sparse allocation from verified end-to-end reclaim.
+- [x] **1.A** The Windows test disk preserves its identity and data across restarts without privileged mode.
+- [x] **1.B** Storage support claims distinguish sparse allocation from verified end-to-end reclaim.
 
 ## TASK 2. Manage storage and exports
 
-- [ ] **TASK 2 complete**
+- [x] **TASK 2 complete**
 
 ### Subtasks
 
 - [x] **2.1** Implement and test mount enrollment, image creation, capacity reporting, and offline expansion.
 - [x] **2.2** Implement and test target access rules, publication, unpublication, and guarded image deletion.
-- [ ] **2.3** Verify restart reconciliation and recovery from missing storage, interrupted operations, and capacity errors.
+- [x] **2.3** Verify restart reconciliation and recovery from missing storage, interrupted operations, and capacity errors.
 
 ### Acceptance criteria
 
-- [ ] **2.A** A missing or changed mount cannot silently redirect I/O or cause replacement images to be created.
+- [x] **2.A** A missing or changed mount cannot silently redirect I/O or cause replacement images to be created.
 - [x] **2.B** Unauthorized access and unsafe changes are rejected. Existing data survives normal management operations.
 
-## TASK 3. Deliver the Unraid setup and dashboard
+## TASK 3. Deliver the dashboard and client setup
 
-- [ ] **TASK 3 complete**
+- [x] **TASK 3 complete**
 
 ### Subtasks
 
 - [x] **3.1** Verify secure first-run setup and administrator access.
-- [ ] **3.2** Verify the dashboard, disk actions, capacity warnings, and Windows connection instructions. Repeat the [inline setup checks](../validation.md#inline-setup-checks) on Unraid with a disposable Windows client.
-  - [x] Replace Windows screenshots with localized menu paths and CHAP field guidance. Verify the dashboard in both languages on desktop and at 390 px with synthetic data. Live Windows validation remains part of 3.2.
-- [ ] **3.3** Test the Docker image and Unraid template with one and multiple storage mappings.
-- [ ] **3.4** Verify Open-iSCSI on Debian and Ubuntu. Keep preview status until verified.
+- [x] **3.2** Verify the dashboard, disk actions, capacity warnings, and Windows connection instructions. Verify the [inline setup checks](../validation.md#inline-setup-checks) with a disposable Windows client.
+  - [x] Replace Windows screenshots with localized menu paths and CHAP field guidance. Verify the dashboard in both languages on desktop and at 390 px with synthetic data.
+  - [x] Check the [live dashboard and connection instructions](../validation.md#unraid-installation-and-live-webui-checks) in both languages with a connected disposable disk and a waiting target. The [disposable Windows trial](../validation.md#candidate-first-use-on-unraid) covered the Korean desktop path, capacity warning, live allocation and safe disconnect. The [updated candidate](../validation.md#candidate-gui-trial) passed both languages, both widths, client switching and all four system clipboard checks.
+- [x] **3.3** Test the Docker image with one and multiple storage mappings.
+  - [x] Match the installed single-location template to the running container and validate multiple mappings in isolated Docker.
+  - [x] Verify multiple storage mappings through an [independent Unraid template](../validation.md#separate-unraid-template-with-two-storage-mappings).
+- [x] **3.4** Verify Open-iSCSI on Debian and Ubuntu. Keep Linux in preview for these limited configurations.
   - [x] Verify discovery, CHAP login, ext4 I/O, reclaim, growth, logout and reboot login on [Debian 13 VM loopback](../validation.md#debian-kernel-initiator-test).
-  - [ ] Repeat on a disposable Ubuntu VM and check a remote target with a non-default port.
-  - [ ] Verify [UUID-based boot mounting](../validation.md#linux-client-preview-checks) separately from automatic login, including an unavailable target.
+  - [x] Repeat on a [disposable Ubuntu VM](../validation.md#ubuntu-kernel-initiator-on-unraid) and check a remote target with a non-default port.
+  - [x] Verify [UUID-based boot mounting](../validation.md#ubuntu-boot-login-and-mounting) separately from automatic login, including an unavailable target.
 
 ### Acceptance criteria
 
-- [ ] **3.A** A new user can provision and connect a Windows disk without a shell or manual configuration edits.
-- [ ] **3.B** The dashboard reflects live service, session, and storage state. The [validation plan](../validation.md) has evidence for every advertised capability.
+- [x] **3.A** On a running server, create and publish a new disk in the dashboard and connect from Windows iSCSI Initiator without shell commands or configuration file edits. See the [GUI trial](../validation.md#candidate-gui-trial).
+- [x] **3.B** The dashboard reflects live service, session, and storage state. The [validation plan](../validation.md) has evidence for every advertised capability.
