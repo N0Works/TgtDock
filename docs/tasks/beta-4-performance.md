@@ -15,7 +15,7 @@
 
 ## Current position
 
-**Next: TASK 6.1.** Use the [adopted 4 KiB path](../validation.md#beta4-trial-5-immediate-reads), [transmit queue fix](../validation.md#queued-responses-after-nop-out) and [probe ACK](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply) in both arms. CUBIC was deferred; the [smaller cap](../validation.md#beta4-trial-3-data-in-sizing) and [eventfd](../validation.md#beta4-trial-4-tgt-io-completion-notification) were rejected. Use read-only workloads on the verified 8 GiB test disk on port 3261 only. No production sessions, host setting changes, push or deployment. Stability work moves to [beta.5](beta-5-stability.md).
+**Decision rounds closed.** The isolated lab on port 3261 runs `6530972` without trial instrumentation: [4 KiB path](../validation.md#beta4-trial-5-immediate-reads), [transmit queue fix](../validation.md#queued-responses-after-nop-out) and [probe ACK](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply). CUBIC was deferred; the [smaller cap](../validation.md#beta4-trial-3-data-in-sizing), [eventfd](../validation.md#beta4-trial-4-tgt-io-completion-notification) and [worker polling](../validation.md#beta4-trial-6-bounded-worker-polling) were rejected. Reconfirm scope before additional work. Stability work moves to [beta.5](beta-5-stability.md).
 
 ## TASK 1. Investigate and mitigate intermittent 41 ms reads
 
@@ -94,14 +94,14 @@ Deferred: the Unraid trial exposes only Reno and BBR in both available and allow
 
 ## TASK 6. Compare adaptive polling
 
-- [ ] **TASK 6 complete**
+- [x] **TASK 6 complete**
 
 ### Subtasks
 
-- [ ] **6.1** Compare sleeping workers with bounded active waiting after recent requests on the accepted baseline.
-- [ ] **6.2** Obtain the user decision and verify the final baseline.
+- [x] **6.1** Compare sleeping workers with bounded active waiting after recent requests on the accepted baseline.
+- [x] **6.2** Obtain the user decision and verify the final baseline.
 
 ### Acceptance criteria
 
-- [ ] **6.A** Measure latency, throughput, active and idle CPU, and verify fallback to sleeping without lost requests.
-- [ ] **6.B** Retain A unless explicitly adopted. Verify and locally commit any adopted change with regression coverage.
+- [x] **6.A** Measure latency, throughput, active and idle CPU, and verify fallback to sleeping without lost requests.
+- [x] **6.B** Retain A unless explicitly adopted. Verify and locally commit any adopted change with regression coverage.

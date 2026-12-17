@@ -615,6 +615,39 @@ Reproduce without storage I/O by sending a matching probe reply and TEST UNIT RE
 
 The isolated queue-only fix reduced those three loopback waits to 0.06, 0.07 and 0.07 ms. Engine, wire and both API configurations passed. On the dedicated Windows/Unraid lab from 2026-12-17T13:01:37Z to 2026-12-17T13:05:48Z, 1,310,720 unbuffered sequential 4 KiB reads matched the 5 GiB reference SHA-256, with no new target errors, max 32.519 ms and no reads ≥40 ms. This does not rule out other causes of stalls.
 
+## beta.4 trial 6: Bounded worker polling
+
+**Decision: reject.** Use `6530972` in both arms on the dedicated Windows/Unraid fixture with 16 workers, unchanged network and the same DiskSpd settings as trial 5. A uses normal condition waits. In B, after completing a read, at most one worker per LUN polls for up to 500 µs before sleeping. The queue lock protects the handoff. An atomic notification wakes the polling worker, and additional requests can still signal sleeping workers. The adopted direct 4 KiB path bypasses this queue on a hit. Timestamp queue admission and worker pickup in both arms. Alternate blocks on a single connection. Values below include individual client percentiles and container CPU/TCP sampling across the 1 s warm-up and 25 s test.
+
+| UTC on 2026-12-17 | KiB / QD | Mode | Reads | MiB/s | p50 / p99 / p99.9 / max ms | CPU s | TCP MiB |
+| --- | --- | --- | ---: | ---: | --- | ---: | ---: |
+| 13:34:33Z | 8 / 1 | A | 90165 | 28.18 | 0.222/1.415/3.884/22.552 | 5.33 | 743.9 |
+| 13:35:10Z | 8 / 1 | B | 92490 | 28.90 | 0.199/1.664/4.455/11.686 | 26.01 | 755.0 |
+| 13:35:46Z | 8 / 1 | B | 90027 | 28.13 | 0.202/1.796/4.712/13.651 | 25.63 | 741.3 |
+| 13:36:22Z | 8 / 1 | A | 104389 | 32.62 | 0.203/1.141/2.798/20.221 | 5.91 | 844.8 |
+| 13:36:58Z | 64 / 1 | B | 51534 | 128.84 | 0.437/1.327/2.459/6.057 | 26.93 | 3352.0 |
+| 13:37:34Z | 64 / 1 | A | 49521 | 123.80 | 0.467/1.278/2.197/9.534 | 3.98 | 3218.1 |
+| 13:38:10Z | 64 / 1 | A | 52242 | 130.61 | 0.443/1.144/1.994/10.687 | 4.20 | 3391.4 |
+| 13:38:42Z | 64 / 1 | B | 61520 | 153.80 | 0.390/0.829/1.240/7.105 | 28.88 | 4002.0 |
+| 13:39:15Z | 64 / 4 | A | 110320 | 275.80 | 0.884/1.323/4.647/43.601 | 8.60 | 7179.3 |
+| 13:39:48Z | 64 / 4 | B | 110792 | 276.98 | 0.884/1.262/4.674/24.491 | 32.10 | 7160.2 |
+| 13:40:20Z | 64 / 4 | B | 110551 | 276.37 | 0.884/1.331/4.759/21.794 | 32.69 | 7191.6 |
+| 13:40:52Z | 64 / 4 | A | 110750 | 276.87 | 0.884/1.301/4.549/26.988 | 8.91 | 7209.3 |
+| 13:41:38Z | 8 / 1 | B | 124758 | 38.99 | 0.185/0.370/1.212/2.518 | 30.80 | 1020.8 |
+| 13:42:10Z | 8 / 1 | A | 117877 | 36.84 | 0.200/0.379/1.188/4.003 | 6.67 | 960.2 |
+| 13:42:43Z | 8 / 1 | A | 114494 | 35.78 | 0.206/0.397/1.186/3.729 | 6.32 | 933.4 |
+| 13:43:15Z | 8 / 1 | B | 135736 | 42.42 | 0.168/0.426/1.200/8.555 | 31.08 | 1109.6 |
+| 13:43:47Z | 64 / 1 | A | 56025 | 140.06 | 0.426/1.184/1.391/9.872 | 4.61 | 3646.1 |
+| 13:44:19Z | 64 / 1 | B | 61990 | 154.97 | 0.384/1.158/1.377/7.126 | 28.68 | 4032.4 |
+| 13:44:50Z | 64 / 1 | B | 62763 | 156.90 | 0.382/1.126/1.234/6.413 | 28.69 | 4061.3 |
+| 13:45:22Z | 64 / 1 | A | 58555 | 146.38 | 0.412/1.111/1.222/4.893 | 4.64 | 3805.4 |
+| 13:45:54Z | 4 / 1 | B | 168608 | 26.34 | 0.139/0.289/0.583/5.937 | 5.75 | 692.0 |
+| 13:46:25Z | 4 / 1 | A | 169299 | 26.45 | 0.139/0.285/0.651/5.818 | 5.88 | 696.6 |
+| 13:46:57Z | 4 / 1 | A | 167071 | 26.10 | 0.143/0.298/0.683/8.892 | 6.37 | 687.6 |
+| 13:47:29Z | 4 / 1 | B | 165879 | 25.92 | 0.144/0.300/0.668/18.518 | 6.38 | 681.0 |
+
+Across 2,437,356 measured reads, no new target errors or active pollers remained at run boundaries. Idle snapshots with no worker reads showed 0.167 CPU s in 12.608 s for A and 0.159 in 12.554 s for B. At 64 KiB QD1 weighted mean queue delay fell from 28.04 to 2.22 µs and throughput rose 9.9%, but average CPU rose from roughly 0.17 to 1.09 cores. At QD4 throughput barely changed. At 8 KiB QD1 mean run p99.9 rose 27.9%, with substantial variation between blocks. There was no material 4 KiB throughput gain. Both arms matched the 5 GiB reference SHA-256 with 64 KiB unbuffered reads. Check total completed bytes, not just worker bytes: each worker counter excluded 4096 bytes on this fixture. No product change.
+
 ## TCP congestion control
 
 Run the engine, wire and API tests below on disposable loopback storage. Check the server end with `ss -Htin 'sport = :3260'` in the API test container before and after each change. Require the same client port and the selected algorithm, a restored override on a fresh login, and no change to the host default. Test unavailable overrides, legacy records, and moving a configuration to a host without its saved algorithm. With two clients on distinct targets, change only one and check both sockets. Verify both languages in the disk panel, including a disabled saved choice with its fallback. The test image includes `ss`; the runtime does not require it.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.1.0-beta.4 — 2026-12-17
+
+- Fix a [stall after a connection check](docs/validation.md#queued-responses-after-nop-out) that could delay a queued iSCSI response until the next probe.
+- Ask Linux for a [prompt TCP acknowledgement](docs/validation.md#beta4-trial-1-ack-after-a-matching-probe-reply) only when the reply matches an outstanding probe on the same connection.
+- Let TGT complete eligible [4 KiB reads](docs/validation.md#beta4-trial-5-immediate-reads) directly from the Linux page cache on single RAW files. Workers still handle incomplete reads, cache misses and split disks.
+
+## v0.1.0-beta.3 — 2026-12-17
+
 - Add per-disk [TCP congestion control](docs/validation.md#tcp-congestion-control). Keep the host algorithm by default or opt in to Reno or BBR where allowed. Live changes require no reconnect or host sysctl changes.
 - Add an opt-in 1 ms iSCSI [read pulse](docs/validation.md#read-pulse) for intermittent read stalls. The server default is off unless `TGTDOCK_READ_PULSE=1`. Override it per disk in the dashboard without reconnecting. The normal connection timeout is unchanged.
 
