@@ -92,7 +92,32 @@ def exercise(enabled, adm):
         command(sock, 7, status, True)  # close with a pending timer
 
 
-def run(setting):
+def exercise_probes():
+    with socket.create_connection(('127.0.0.1', 3260), timeout=4) as sock:
+        status = command(sock, 1, login(sock), False)
+        previous = None
+        for sn in (2, 3):
+            h, data = receive(sock)
+            assert h[:2] == b'\x20\x80' and not data and h[16:20] == b'\xff' * 4
+            tag = h[20:24]
+            assert tag != b'\xff' * 4 and tag != previous
+            reply = bytearray(48)
+            reply[:2] = b'\x40\x80'  # Immediate NOP-Out, no CmdSN advance.
+            reply[16:20] = b'\xff' * 4
+            struct.pack_into('!II', reply, 24, sn, status)
+            reply[20:24] = tag
+            sock.sendall(reply)
+            status = command(sock, sn, status, True)
+            previous = tag
+        h, _ = receive(sock)
+        assert h[0] == 0x20 and h[20:24] != previous
+        reply[20:24] = previous  # A stale reply must not renew the next probe.
+        struct.pack_into('!II', reply, 24, 4, status)
+        sock.sendall(reply)
+        assert sock.recv(1) == b'', 'expected expiry after a missed probe'
+
+
+def run(setting, probes=False):
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / 'test.raw'
         image.write_bytes(pattern * 16)
@@ -115,7 +140,12 @@ def run(setting):
                 adm('-m', 'logicalunit', '-o', 'new', '-t', '1', '-l', '1', '-b', str(image))
                 for flag, value in (('-Q', client), ('-I', '127.0.0.1')):
                     adm('-m', 'target', '-o', 'bind', '-t', '1', flag, value)
-                exercise(setting == '1', adm)
+                if probes:
+                    for name in ('nop_count', 'nop_interval'):
+                        adm('-m', 'target', '-o', 'update', '-t', '1', '-n', name, '-v', '1')
+                    exercise_probes()
+                else:
+                    exercise(setting == '1', adm)
                 time.sleep(.05)
                 assert daemon.poll() is None and image.read_bytes() == pattern * 16
                 adm('-m', 'target', '-o', 'delete', '-t', '1')
@@ -124,8 +154,9 @@ def run(setting):
             finally:
                 if daemon.poll() is None:
                     daemon.kill()
-        print('PASS: loopback read, sequence, idle and disconnect; setting', setting)
+        print('PASS: loopback read, sequence, idle and disconnect; setting', setting, 'probes', probes)
 
 
 for setting in (None, '0', 'true', '1'):
     run(setting)
+run('0', probes=True)

@@ -15,7 +15,7 @@
 
 ## Current position
 
-**Next:** TASK 1.1. Verify the dedicated Windows / Unraid lab before measuring. Use read-only workloads on the identified 8 GiB test disk at port 3261 only. Only isolated trial builds and clean lab reconnects are in scope. No production sessions, host setting changes, push, release or deployment. Stability work moves to [beta.5](beta-5-stability.md).
+**Next:** TASK 2.1, verify socket policy before any CUBIC trial. Use the [adopted probe ACK behavior](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply) as A for subsequent experiments, not the inactive hint in the older lab image. TASK 1.1 remains partial: the server timing includes backing I/O and instrumentation cost was not independently bounded. Use read-only workloads on the identified 8 GiB test disk at port 3261 only. Only isolated trial builds and clean lab reconnects are in scope. No production sessions, host setting changes, push, release or deployment. Stability work moves to [beta.5](beta-5-stability.md).
 
 ## TASK 1. Investigate and mitigate intermittent 41 ms reads
 
@@ -24,13 +24,13 @@
 ### Subtasks
 
 - [ ] **1.1** Verify the fixture and reproduce the tail with beta.3. Separate Windows completion, TGT processing, backing reads and TCP timing. Bound instrumentation overhead.
-- [ ] **1.2** Test a cause-specific change against A. Preserve read data, protocol ordering and idle behavior.
-- [ ] **1.3** Obtain the user decision and verify the resulting baseline before TASK 2.
+- [x] **1.2** Test a cause-specific change against A. Preserve read data, protocol ordering and idle behavior.
+- [x] **1.3** Obtain the user decision and verify the resulting baseline before TASK 2.
 
 ### Acceptance criteria
 
-- [ ] **1.A** Compare reads at or above 40 ms per 100,000 reads, with raw counts, p99, p99.9, maximum and throughput. Distinguish correlation from a verified cause.
-- [ ] **1.B** Apply the decision and commit any adopted fix with its regression coverage. Leave no trial-only behavior enabled.
+- [x] **1.A** Compare reads at or above 40 ms per 100,000 reads, with raw counts, p99, p99.9, maximum and throughput. Distinguish correlation from a verified cause.
+- [x] **1.B** Apply the decision and commit any adopted fix with its regression coverage. Leave no trial-only behavior enabled.
 
 ## TASK 2. Compare CUBIC with the existing TCP choices
 

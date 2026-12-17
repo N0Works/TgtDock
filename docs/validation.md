@@ -471,6 +471,33 @@ docker run --rm --network=none --cap-drop=ALL --entrypoint python3 tgtdock:api-t
 
 Earlier unassisted trials on other images saw intermittent ~200 ms stalls. File placement, caching, timing, port, and workload varied. These observations do not establish the cause, guarantee an improvement, or measure game startup with this patch. For a controlled follow-up, compare off/on/off with the same dedicated disk, connection and conditions using the per-disk control. Disconnect cleanly if changing the container environment instead. Include split images, more initiators and networks, CPU and traffic cost, and long sequential reads. Never repurpose a live client volume for this test.
 
+## beta.4 trial 1: ACK after a matching probe reply
+
+**2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
+
+Use one synchronous Windows reader, unbuffered, QD1, deterministic 4 KiB-aligned random offsets, one second warm-up and 42 s measured per run. Measure `ReadFile` only for latency, including all completed reads for throughput. Check short reads and compare the first block before and after each run. This is not DiskSpd; do not compare absolute rates across harnesses. Stalls count individual reads taking at least 40 ms. CPU seconds (container) and TCP bytes sent (server socket) include warm-up and sampling edges; they are not wire or per-request costs. Each row reports its own percentiles.
+
+| Start UTC (2026-12-17) | KiB | Mode | Reads | Stalls | MiB/s | p99 / p99.9 / max (ms) | CPU s | TCP MiB | Retransmitted B |
+| --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 09:06:18Z | 4 | A | 147953 | 3 | 13.76 | 0.571 / 1.612 / 41.787 | 9.23 | 602.07 | 48 |
+| 09:07:03Z | 4 | B | 182904 | 0 | 17.01 | 0.451 / 0.658 / 8.859 | 9.81 | 740.65 | 48 |
+| 09:07:48Z | 4 | B | 192173 | 0 | 17.87 | 0.383 / 0.562 / 4.716 | 10.01 | 777.01 | 0 |
+| 09:08:34Z | 4 | A | 165050 | 2 | 15.35 | 0.480 / 0.810 / 41.340 | 8.53 | 668.10 | 0 |
+| 09:09:32Z | 64 | A | 74030 | 3 | 110.16 | 1.551 / 4.580 / 41.834 | 7.29 | 4710.16 | 48 |
+| 09:10:17Z | 64 | B | 49747 | 28 | 74.01 | 15.233 / 35.674 / 71.715 | 4.55 | 3245.96 | 5568 |
+| 09:11:03Z | 64 | B | 46031 | 14 | 68.47 | 16.783 / 32.869 / 68.038 | 4.28 | 2969.17 | 8256 |
+| 09:11:48Z | 64 | A | 44503 | 51 | 66.21 | 17.898 / 40.807 / 123.048 | 4.13 | 2888.34 | 6432 |
+| 09:13:35Z | 64 | B | 80428 | 10 | 119.68 | 1.243 / 21.719 / 66.065 | 6.48 | 5170.05 | 1680 |
+| 09:14:23Z | 64 | A | 68623 | 34 | 102.07 | 1.312 / 31.763 / 85.635 | 5.65 | 4433.67 | 2592 |
+| 09:15:15Z | 64 | A | 90793 | 5 | 135.11 | 1.088 / 1.511 / 41.582 | 7.06 | 5778.52 | 720 |
+| 09:16:03Z | 64 | B | 93991 | 0 | 139.87 | 1.053 / 1.354 / 8.537 | 7.34 | 6014.57 | 48 |
+
+**Interpretation.** At 4 KiB, A had 5/313003 stalls (1.60 per 100,000), B 0/375077. At 64 KiB, A had 93/277949 (33.46 per 100,000), B 52/270197 (19.25). The second 64 KiB block reversed the order because retransmissions and latency changed substantially within the first block. Neither throughput nor general tail improvements are established across conditions. The reverse block had no observed adapter discards; adapter and socket bytes use different accounting and sampling windows.
+
+As a post-hoc diagnostic, exclude one second at either edge and compare probe-reply-to-next-receive gaps of 40–42 ms. A had 18/24 (5/8 small, 13/16 large), B 0/24. All 18 aligned with client stalls allowing for an approximately 0.10–0.11 s difference between host clocks. This supports a probe-related delay, not proof of the exact Windows TCP mechanism or a fix for unrelated stalls. No failed ACK requests were logged. The earlier instrumented server saw no internal 20 ms overruns while reproducing the periodic stalls. This measurement does not separate worker queue from backing I/O or independently bound instrumentation cost. No packet capture, forced disconnect or host TCP changes. A was restored after measurement.
+
+**Decision: adopt only the matching-reply ACK hint.** Do not change the probe schedule, read pulse or default congestion policy. The production callback receives the originating connection instead of searching by tag across sockets. No diagnostic switch or added traffic generator ships. On Docker Desktop Linux, the loopback wire test above exercises two matching replies with intervening verified reads and then an expired tag; the connection must time out on the unanswered probe. A focused check of the patched callback with a simulated socket verified that wrong-connection, stale, reserved and duplicate replies do not request quick ACKs and a rejected hint still clears the outstanding count. Engine smoke and API checks with both read pulse defaults passed. These checks exercise the shipping code, not a second hardware performance run.
+
 ## TCP congestion control
 
 Run the engine, wire and API tests below on disposable loopback storage. Check the server end with `ss -Htin 'sport = :3260'` in the API test container before and after each change. Require the same client port and the selected algorithm, a restored override on a fresh login, and no change to the host default. Test unavailable overrides, legacy records, and moving a configuration to a host without its saved algorithm. With two clients on distinct targets, change only one and check both sockets. Verify both languages in the disk panel, including a disabled saved choice with its fallback. The test image includes `ss`; the runtime does not require it.

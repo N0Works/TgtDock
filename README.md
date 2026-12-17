@@ -78,6 +78,8 @@ Replace both addresses with **local IPv4 addresses of the Docker host**, not the
 
 New and existing disks follow the server default until overridden. To enable that default, use `-e TGTDOCK_READ_PULSE=1` with Docker Run or set `TGTDOCK_READ_PULSE=1` in the Compose environment. Any other value or no variable means off. Disconnect clients before recreating the container to change the default. Explicit disk settings still take precedence.
 
+When a client answers a connection check, TGT asks Linux to acknowledge the reply immediately. This may reduce [periodic read stalls](docs/validation.md#beta4-trial-1-ack-after-a-matching-probe-reply). It works independently of the read pulse setting.
+
 **TCP congestion control.** Leave `TGTDOCK_TCP_CONGESTION` unset or set it to `host` to keep the socket's original algorithm. To change the server default, set it to `reno` or `bbr`. The disk panel offers **Use server default** and the algorithms from this pair that Linux allows at startup. Switching takes effect on that disk's live iSCSI connections, independently of read pulse. It does not change the host or the dashboard's HTTPS connection. An unavailable disk choice stays saved but falls back to the server default. [Reno reduced long sequential stalls in one trial but sometimes slowed small reads.](docs/validation.md#tcp-congestion-control)
 
 In the same Bash session, enter a random setup code of at least 16 characters from a password manager. Keep it for step 3. Docker administrators can read container environment variables. Do not save the code in the repository or `.env`.
