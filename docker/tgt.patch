@@ -181,7 +181,7 @@
 --- a/usr/bs_rdwr.c
 +++ b/usr/bs_rdwr.c
 @@ -0,0 +1 @@
-+/* Modified by TgtDock contributors, 2026-12-14 UTC: split storage, tracking and handoff. GPL-2.0-only. */
++/* Modified by TgtDock contributors, 2026-12-17 UTC: storage, handoff and cached reads. GPL-2.0-only. */
 @@ -42,0 +43 @@
 +#include "td_dirty.h"
 @@ -55,3 +56,8 @@
@@ -354,6 +354,11 @@
 +		close(rdwr->gate);
 +	pthread_mutex_destroy(&rdwr->handoff);
 +	td_release(rdwr);
+@@ -471,3 +510,3 @@
+-	.bs_cmd_submit		= bs_thread_cmd_submit,
++	.bs_cmd_submit		= td_rdwr_submit,
+ 	.bs_oflags_supported    = O_SYNC | O_DIRECT,
+ 	.bs_thin_provisioning	= true,
 --- a/usr/tgtd.h
 +++ b/usr/tgtd.h
 @@ -0,0 +1 @@

@@ -80,6 +80,8 @@ sudo mkdir -m 700 /srv/tgtdock &&
 
 클라이언트가 연결 확인에 응답하면 TGT는 [전송 대기 중인 응답](docs/validation.md#queued-responses-after-nop-out)을 계속 보내고 Linux에 수신 확인을 바로 보내도록 요청합니다. [읽기가 주기적으로 멈추는 현상](docs/validation.md#beta4-trial-1-ack-after-a-matching-probe-reply)을 줄이기 위한 조치로, 읽기 지연 완화 설정과는 별개로 동작합니다.
 
+RAW 파일 하나로 만든 디스크에서 [4KiB를 읽을 때](docs/validation.md#beta4-trial-5-immediate-reads)는 TGT가 Linux 페이지 캐시에서 데이터를 바로 가져올 수 있습니다. 4KiB 전부를 바로 읽을 수 없으면 기존처럼 작업 스레드가 처리합니다. 따로 캐시를 만들거나 설정을 바꿀 필요는 없습니다.
+
 **TCP 혼잡 제어.** `TGTDOCK_TCP_CONGESTION`을 생략하거나 `host`로 두면 각 연결이 처음 사용한 방식을 유지합니다. 서버 기본값을 바꾸려면 `reno`나 `bbr`을 지정하세요. 디스크 상세 화면에서는 **서버 기본값 따르기**와 서버 시작 시 Linux가 허용한 방식만 선택할 수 있습니다. 읽기 지연 완화와 별개로 해당 디스크의 iSCSI 연결에만 바로 적용되며 호스트 설정이나 관리 화면의 HTTPS 연결에는 영향을 주지 않습니다. 저장한 방식을 사용할 수 없으면 설정은 남겨 두고 서버 기본값을 따릅니다. [시험에서 Reno는 대용량 순차 읽기의 긴 지연을 줄였지만 작은 데이터를 읽을 때는 오히려 느린 경우도 있었습니다.](docs/validation.md#tcp-congestion-control)
 
 같은 Bash 창에서 아래 명령을 실행하세요. 비밀번호 관리자로 만든 16자 이상의 무작위 설정 코드를 입력하고 3단계까지 보관하세요. Docker 관리자는 컨테이너 환경 변수를 볼 수 있습니다. 설정 코드는 저장소나 `.env`에 남기지 마세요.

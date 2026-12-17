@@ -2,6 +2,8 @@
 /* Copyright (c) 2026 TgtDock contributors */
 /* Included by bs_rdwr.c. Map a virtual byte range to pinned backing files.
  * A single RAW disk is the one-extent case and retains TGT's open policy. */
+#include <sys/uio.h>
+
 struct td_piece {
 	int fd;
 	char *path;
@@ -197,4 +199,25 @@ static int td_io(struct bs_rdwr_info *r, enum td_op op, void *buffer,
 		p++;
 	}
 	return op == TD_READ || op == TD_WRITE ? (int)done : 0;
+}
+
+/* Only a complete, non-waiting read can bypass the worker and its handoff. */
+static int td_rdwr_submit(struct scsi_cmd *cmd)
+{
+	struct bs_rdwr_info *r = bs_rdwr_priv(cmd->dev);
+	struct iovec iov;
+
+	if ((cmd->scb[0] != READ_10 && cmd->scb[0] != READ_16) || cmd->scb[1] ||
+	    cmd->tl != 4096 || scsi_get_in_edtl(cmd) != 4096 || !scsi_get_in_buffer(cmd) ||
+	    r->split || cmd->dev->bsoflags || __atomic_load_n(&r->armed, __ATOMIC_ACQUIRE) ||
+	    cmd->offset > r->size || cmd->tl > r->size - cmd->offset)
+		return bs_thread_cmd_submit(cmd);
+
+	iov.iov_base = scsi_get_in_buffer(cmd);
+	iov.iov_len = cmd->tl;
+	if (preadv2(r->parts[0].fd, &iov, 1, cmd->offset, RWF_NOWAIT) != cmd->tl)
+		return bs_thread_cmd_submit(cmd);
+
+	scsi_set_result(cmd, SAM_STAT_GOOD);
+	return 0;
 }

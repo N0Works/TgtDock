@@ -13,6 +13,7 @@ assert int(Path('/proc/self/status').read_text().split('CapEff:')[1].split()[0],
 client = 'iqn.1991-05.com.microsoft:pulse-test'
 target = 'iqn.2026-01.local.tgtdock:pulse-test'
 pattern = bytes(range(256)) * 256
+tail = b'\x5a' * 4096
 
 
 def receive(sock):
@@ -70,6 +71,33 @@ def command(sock, sn, status, read, prefix=b''):
         return status + 1
 
 
+def mixed_reads():
+    # Queue worker and 4 KiB requests together. Match completions by ITT, not issue order.
+    with socket.create_connection(('127.0.0.1', 3260), timeout=3) as sock:
+        status = command(sock, 1, login(sock), False)
+        pending = {2: pattern, 3: tail, 4: pattern[:4096]}
+        for sn, data in pending.items():
+            req = bytearray(48)
+            req[:2] = b'\x01\xc1'
+            req[9] = 1
+            struct.pack_into('!IIII', req, 16, sn, len(data), sn, status)
+            if sn == 3:
+                struct.pack_into('!BBQI', req, 32, 0x88, 0, 2040, 8)  # READ(16), final block
+            else:
+                req[32] = 0x28
+                req[40] = len(data) // 512
+            sock.sendall(req)
+        while pending:
+            h, data = receive(sock)
+            tag = int.from_bytes(h[16:20], 'big')
+            assert h[0] == 0x25 and data and pending[tag].startswith(data)
+            pending[tag] = pending[tag][len(data):]
+            if h[1] & 1:
+                assert h[3] == 0 and not pending.pop(tag)
+                assert int.from_bytes(h[24:28], 'big') == status
+                status += 1
+
+
 def exercise(enabled, adm):
     with socket.create_connection(('127.0.0.1', 3260), timeout=2) as sock:
         status = login(sock)
@@ -123,7 +151,8 @@ def exercise_probes():
 def run(setting, probes=False):
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / 'test.raw'
-        image.write_bytes(pattern * 16)
+        contents = (pattern * 16)[:-4096] + tail
+        image.write_bytes(contents)
         env = dict(os.environ, TGT_IPC_SOCKET=directory + '/control')
         env.pop('TGTDOCK_READ_PULSE', None)
         if setting is not None:
@@ -149,8 +178,10 @@ def run(setting, probes=False):
                     exercise_probes()
                 else:
                     exercise(setting == '1', adm)
+                    if setting == '0':
+                        mixed_reads()
                 time.sleep(.05)
-                assert daemon.poll() is None and image.read_bytes() == pattern * 16
+                assert daemon.poll() is None and image.read_bytes() == contents
                 adm('-m', 'target', '-o', 'delete', '-t', '1')
                 adm('-m', 'system', '-o', 'delete')
                 assert daemon.wait(timeout=5) == 0

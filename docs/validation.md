@@ -498,6 +498,115 @@ As a post-hoc diagnostic, exclude one second at either edge and compare probe-re
 
 **Decision: adopt only the matching-reply ACK hint.** Do not change the probe schedule, read pulse or default congestion policy. The production callback receives the originating connection instead of searching by tag across sockets. No diagnostic switch or added traffic generator ships. On Docker Desktop Linux, the loopback wire test above exercises two matching replies with intervening verified reads and then an expired tag; the connection must time out on the unanswered probe. A focused check of the patched callback with a simulated socket verified that wrong-connection, stale, reserved and duplicate replies do not request quick ACKs and a rejected hint still clears the outstanding count. Engine smoke and API checks with both read pulse defaults passed. These checks exercise the shipping code, not a second hardware performance run.
 
+## beta.4 trial 3: Data-In sizing
+
+**Decision: reject the 32 KiB cap.** Unraid had only Reno and BBR available and allowed; trial 2 (CUBIC) was deferred. Use `eb8f7de` with BBR and 1 ms read pulse on the dedicated Windows / Unraid fixture above. The instrumented sender observed a 65,536-byte send limit and a 262,144-byte burst limit, not the target's 8 KiB receive default. A used the negotiated limit. B additionally capped each Data-In at 32 KiB. Change only this cap between runs, preserving the session within each block. Count Data-In PDUs at construction, not via the target's zero-valued Data-In statistic. DiskSpd 2.3: one thread, read only, unbuffered, 1 s warm-up, 25 s per run; `-r4K -o1` at 64 and 128 KiB, `-s -o8` at 1 MiB. The 1 MiB client workload generated multiple SCSI requests per operation. Counts below are per TGT data transfer, not per Windows read.
+
+| UTC on 2026-12-17 | KiB | Mode | Reads | MiB/s | p99.9 ms | PDUs | CPU s | TCP MiB |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10:11:59Z | 128 | B | 34391 | 171.95 | 3.238 | 4 | 4.66 | 4473.96 |
+| 10:12:29Z | 128 | A | 36036 | 180.18 | 2.883 | 2 | 4.16 | 4684.34 |
+| 10:12:58Z | 128 | A | 36486 | 182.43 | 2.670 | 2 | 4.20 | 4749.13 |
+| 10:13:28Z | 128 | B | 35787 | 178.93 | 2.795 | 4 | 4.83 | 4623.17 |
+| 10:30:54Z | 64 | A | 55215 | 138.03 | 1.498 | 1 | 4.52 | 3593.11 |
+| 10:31:26Z | 64 | B | 55445 | 138.61 | 1.477 | 2 | 5.19 | 3613.20 |
+| 10:31:58Z | 64 | B | 55283 | 138.20 | 1.699 | 2 | 5.07 | 3604.43 |
+| 10:32:31Z | 64 | A | 56851 | 142.13 | 1.246 | 1 | 4.49 | 3695.67 |
+| 10:33:02Z | 1024 | A | 6830 | 273.18 | 142.705 | 4 | 8.89 | 7125.22 |
+| 10:33:34Z | 1024 | B | 6862 | 274.48 | 147.951 | 8 | 9.05 | 7108.40 |
+| 10:34:05Z | 1024 | B | 6879 | 275.15 | 154.624 | 8 | 9.87 | 7174.49 |
+| 10:34:37Z | 1024 | A | 6799 | 271.95 | 161.780 | 4 | 8.19 | 7088.19 |
+
+Unstable 64 KiB and sequential blocks were excluded after physical link interruptions and retransmission spikes. Repeat those blocks only after verifying 2.5 GbE and the new session. No new target errors in retained runs. Smaller PDUs doubled packetization work at the iSCSI layer and increased measured CPU time per payload MiB by roughly 10–18%. The sequential throughput difference was under 1%. The read benchmark did not independently verify every byte or DataSN. No product change; restore the negotiated limit.
+
+## beta.4 trial 4: TGT I/O completion notification
+
+**Decision: reject the eventfd variant.** Same isolated 2.5 GbE fixture, baseline `eb8f7de`, 16 workers, unchanged negotiated Data-In sizing, pulse enabled and BBR. With the same DiskSpd settings and sampling edges as trial 3, switch only the notifier on the same session: A signals SIGUSR2 to signalfd; B writes to eventfd, retaining signalfd for failures. Both arms timestamp submission, worker start/end, backing read and main-loop completion. Wake is the mean worker-end to completion-processing interval, not pure system call cost. Backing time includes page-cache hits. Per-run p99 and p99.9 are client latencies.
+
+| UTC on 2026-12-17 | KiB / QD | Mode | Reads | MiB/s | p99 / p99.9 ms | Wake µs | CPU s | TCP MiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10:41:51Z | 4 / 1 | A | 105823 | 16.53 | 0.510 / 1.707 | 8.07 | 5.76 | 435.1 |
+| 10:42:26Z | 4 / 1 | B | 114711 | 17.92 | 0.545 / 2.002 | 5.20 | 5.64 | 472.9 |
+| 10:43:02Z | 4 / 1 | B | 112724 | 17.61 | 0.490 / 1.596 | 5.31 | 5.76 | 463.6 |
+| 10:43:38Z | 4 / 1 | A | 114636 | 17.91 | 0.532 / 1.729 | 7.72 | 6.11 | 473.0 |
+| 10:44:14Z | 4 / 4 | B | 316244 | 49.41 | 0.714 / 11.040 | 5.66 | 12.80 | 1310.0 |
+| 10:44:51Z | 4 / 4 | A | 318662 | 49.79 | 1.212 / 10.321 | 8.10 | 14.51 | 1307.3 |
+| 10:45:27Z | 4 / 4 | A | 349416 | 54.59 | 1.059 / 10.475 | 8.59 | 15.92 | 1442.1 |
+| 10:46:03Z | 4 / 4 | B | 378187 | 59.09 | 0.709 / 10.475 | 6.20 | 15.46 | 1556.1 |
+| 10:46:38Z | 64 / 1 | A | 52400 | 131.00 | 1.271 / 2.126 | 8.89 | 4.28 | 3417.5 |
+| 10:47:14Z | 64 / 1 | B | 54103 | 135.25 | 1.179 / 2.207 | 5.89 | 4.16 | 3521.1 |
+| 10:47:50Z | 64 / 1 | B | 54413 | 136.03 | 1.195 / 2.428 | 5.93 | 4.22 | 3525.5 |
+| 10:48:25Z | 64 / 1 | A | 54538 | 136.34 | 1.172 / 2.528 | 8.72 | 4.36 | 3551.1 |
+| 10:49:38Z | 1024 / 8 | B | 6835 | 273.39 | 45.240 / 120.294 | 140.87 | 9.65 | 7119.2 |
+| 10:50:14Z | 1024 / 8 | A | 6841 | 273.63 | 45.324 / 120.338 | 157.88 | 10.09 | 7122.2 |
+| 10:50:49Z | 1024 / 8 | A | 6818 | 272.72 | 44.629 / 155.752 | 143.89 | 9.45 | 7110.2 |
+| 10:51:25Z | 1024 / 8 | B | 6790 | 271.60 | 44.667 / 150.288 | 135.07 | 8.86 | 7075.2 |
+
+At 4 KiB QD1, weighted means in µs for A → B were queue 21.23 → 19.75, worker 2.96 → 2.77 (including backing read 2.73 → 2.55), completion 7.89 → 5.26. CPU time per payload MiB fell 4–11% depending on workload, but throughput gains were below 4% and both 4 KiB workloads had higher mean run p99.9. No new target errors or failed eventfd notifications. Full unbuffered 5 GiB read SHA-256 matched between A and B. The rejected branch was not qualified for writes, faults or durability. No changes to the product I/O path.
+
+**Integrated baseline check.** Rebuilt the lab TGT from the pinned archive with the `eb8f7de` patch verified by SHA-256, without the test instrumentation or switches. Restored the same read-only Windows fixture and confirmed signalfd, 16 workers, BBR, 1 ms read pulse, original probe settings and unchanged target error count. Reused the trial 1 reader for 42 s per workload, not as a new crossover. At 2026-12-17T10:58:16Z 4 KiB QD1 had 0/223735 reads ≥40 ms, p99.9 0.7655 ms and max 7.9306 ms. At 2026-12-17T10:59:04Z 64 KiB QD1 had 1/95183 reads ≥40 ms, p99.9 1.3359 ms and max 185.6299 ms. Neither run had a 40–42 ms read. The isolated longer stall is unexplained. This does not certify a release or establish a general latency guarantee.
+
+## beta.4 trial 5: Immediate reads
+
+**Decision: adopt only ordinary 4 KiB reads on single RAW files after the [queue fix](#queued-responses-after-nop-out) and repeat comparison below.** The instrumented comparison used `eb8f7de` on the same read-only Windows fixture (Btrfs backing, 2.5 GbE, BBR, read pulse 1 ms, probes 10/3, 16 workers). A queued reads. B tried one `preadv2(RWF_NOWAIT)` for ordinary single-file reads up to 64 KiB, queuing the complete command unless all bytes were available. DiskSpd settings as in trial 3, with QD as listed. Retain complete crossover blocks only; an earlier sequential block lost a post-run Windows identity check to a timeout. No change of connection between retained blocks. TCP bytes and container CPU include warm-up and sampling overhead. Percentiles are per run.
+
+| UTC on 2026-12-17 | KiB / QD | Mode | Reads | MiB/s | p50 / p99 / p99.9 / max ms | CPU s | TCP MiB |
+| --- | --- | --- | ---: | ---: | --- | ---: | ---: |
+| 11:18:06Z | 4 / 1 | A | 130482 | 20.39 | 0.188/0.291/0.509/4.526 | 6.91 | 538.3 |
+| 11:18:37Z | 4 / 1 | B | 165306 | 25.83 | 0.147/0.226/0.317/3.723 | 5.73 | 680.6 |
+| 11:19:09Z | 4 / 1 | B | 165539 | 25.87 | 0.148/0.223/0.302/5.14 | 5.89 | 680.0 |
+| 11:19:41Z | 4 / 1 | A | 139703 | 21.83 | 0.175/0.261/0.34/4.017 | 7.33 | 575.2 |
+| 11:20:13Z | 4 / 4 | B | 509532 | 79.61 | 0.183/0.343/0.51/18.75 | 16.34 | 2101.2 |
+| 11:20:45Z | 4 / 4 | A | 464511 | 72.58 | 0.198/0.391/0.674/18.669 | 22.00 | 1915.9 |
+| 11:21:19Z | 4 / 4 | A | 355875 | 55.61 | 0.212/1.202/10.354/37.829 | 15.59 | 1461.1 |
+| 11:21:56Z | 4 / 4 | B | 395264 | 61.76 | 0.196/0.722/10.568/19.612 | 13.39 | 1618.9 |
+| 11:22:32Z | 64 / 1 | A | 51610 | 129.02 | 0.433/1.41/3.721/22.753 | 4.31 | 3350.2 |
+| 11:23:09Z | 64 / 1 | B | 58164 | 145.41 | 0.382/1.264/3.835/21.666 | 3.37 | 3784.9 |
+| 11:23:45Z | 64 / 1 | B | 56191 | 140.48 | 0.389/1.5/3.819/18.995 | 3.41 | 3647.7 |
+| 11:24:21Z | 64 / 1 | A | 38382 | 95.95 | 0.468/3.662/6.542/12.627 | 3.41 | 2495.7 |
+| 11:28:09Z | 1024 / 8 | B | 6795 | 271.79 | 28.302/44.865/121.419/145.354 | 8.93 | 7068.2 |
+| 11:28:44Z | 1024 / 8 | A | 6826 | 273.04 | 28.302/44.923/123.18/145.575 | 8.05 | 7106.2 |
+| 11:29:19Z | 1024 / 8 | A | 6795 | 271.80 | 28.304/45.569/143.989/147.144 | 8.65 | 7079.2 |
+| 11:29:54Z | 1024 / 8 | B | 6715 | 268.59 | 28.302/45.999/150.296/180.441 | 8.62 | 6963.1 |
+| 11:30:29Z | 64 / 1 | B | 53758 | 134.39 | 0.42/1.455/3.131/15.339 | 3.21 | 3502.5 |
+| 11:31:10Z | 64 / 1 | A | 52450 | 131.12 | 0.43/1.396/3.402/20.307 | 4.43 | 3421.3 |
+| 11:31:45Z | 64 / 1 | A | 51332 | 128.33 | 0.464/1.057/1.98/10.277 | 4.17 | 3340.2 |
+| 11:32:27Z | 64 / 1 | B | 50251 | 125.63 | 0.435/1.435/5.531/10.16 | 3.05 | 3287.3 |
+| 11:33:17Z | 4 / 1 | B | 113279 | 17.70 | 0.194/0.72/1.641/5.926 | 4.11 | 463.4 |
+| 11:33:51Z | 4 / 1 | A | 101048 | 15.79 | 0.239/0.428/0.848/12.916 | 5.69 | 415.2 |
+| 11:34:24Z | 4 / 1 | A | 69715 | 10.89 | 0.211/0.324/0.437/10000.372 | 4.02 | 293.6 |
+| 11:34:56Z | 4 / 1 | B | 78192 | 12.22 | 0.168/0.263/0.375/10000.271 | 2.97 | 330.3 |
+
+Of 1,713,780 attempts in the warm random B runs, 1,713,466 succeeded, 304 returned EAGAIN and 10 returned short. The sequential B runs saw only one eligible request each. No new target errors. Unbuffered 64 KiB reads of the full 5 GiB matched by SHA-256 between arms. At 4 KiB QD1 mean throughput rose 22.5% and 12.1% in the two blocks, but mean run p99.9 worsened overall. The 64 KiB throughput gain did not repeat consistently. The two roughly 10 s stalls in the last block occurred in opposite arms without increased TCP retransmission counters in those runs. Do not infer causality or cold-cache performance.
+
+**4 KiB-only candidate.** Check the actual backend binding, full/short/failed reads and eligibility against the pinned source, not just successful wire responses:
+
+```sh
+docker build --target tgt-build -t tgtdock:nowait-check .
+docker run --rm -i --network=none --cap-drop=ALL --read-only --user 99:100 --tmpfs /tmp:exec,uid=99,gid=100,size=64m tgtdock:nowait-check sh -c 'cd /tgt/usr && cc -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=preadv64v2 -I. -x c - -o /tmp/check && /tmp/check' < docker/nowait-test.c
+```
+
+The focused test, mixed outstanding READ(10)/READ(16) wire cases, engine smoke and API checks with both pulse defaults passed. The uninstrumented candidate reached 22.13 MiB/s over 237,960 random 4 KiB QD1 reads starting 2026-12-17T11:50:20Z (42 s, p99.9 1.9076 ms, max 21.392 ms). The full 4 KiB file verification stopped at the 2 s guard. A segmented check also stopped: a read returned after 10,000.199 ms at 2026-12-17T11:55:10.308140Z. Target errors and TCP retransmitted bytes did not increase in that segment. This interrupted check did not produce a full-file hash. The [queue diagnosis](#queued-responses-after-nop-out) reproduced the same failure independently of the optimization.
+
+**Decisive comparison on `1be1f95`.** Same settings, now with the queue fix on both arms and a 4 KiB-only candidate. Of 1,825,388 B attempts, 1,825,149 completed directly and 239 returned EAGAIN. All 3,290,964 measured reads completed with no new target errors. Throughput rose 17.3% at QD1 and 11.9% at QD4. Mean run p99.9 fell 10.2% and 13.5%, respectively. CPU time per payload MiB fell 30.7% and 29.2%. These results are specific to this warm fixture.
+
+| UTC on 2026-12-17 | QD | Mode | Reads | MiB/s | p50 / p99 / p99.9 / max ms | CPU s | TCP MiB |
+| --- | ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 13:12:51Z | 1 | A | 142720 | 22.30 | 0.167/0.335/0.727/6.519 | 7.24 | 587.8 |
+| 13:13:23Z | 1 | B | 166522 | 26.02 | 0.143/0.302/0.675/5.628 | 6.26 | 685.5 |
+| 13:13:55Z | 1 | B | 166572 | 26.03 | 0.140/0.303/0.693/7.993 | 5.81 | 684.1 |
+| 13:14:27Z | 1 | A | 141598 | 22.12 | 0.168/0.335/0.726/13.294 | 7.40 | 581.7 |
+| 13:14:58Z | 4 | B | 546201 | 85.34 | 0.170/0.364/0.628/18.223 | 17.68 | 2253.6 |
+| 13:15:30Z | 4 | A | 477494 | 74.61 | 0.192/0.403/0.785/18.873 | 21.99 | 1971.0 |
+| 13:16:02Z | 4 | A | 494492 | 77.26 | 0.185/0.392/0.700/19.063 | 21.67 | 2019.4 |
+| 13:16:34Z | 4 | B | 541475 | 84.60 | 0.170/0.378/0.657/19.221 | 17.11 | 2234.6 |
+| 13:17:06Z | 1 | B | 163955 | 25.62 | 0.143/0.299/0.660/3.487 | 5.63 | 666.9 |
+| 13:17:38Z | 1 | A | 140054 | 21.88 | 0.168/0.361/0.751/11.336 | 7.30 | 574.6 |
+| 13:18:09Z | 1 | A | 142215 | 22.22 | 0.166/0.357/0.756/6.040 | 7.36 | 583.8 |
+| 13:18:41Z | 1 | B | 167666 | 26.20 | 0.141/0.294/0.631/7.635 | 6.07 | 689.4 |
+
+Final uninstrumented check from 2026-12-17T13:20:03Z to 2026-12-17T13:23:37Z: 1,310,720 unbuffered sequential 4 KiB reads matched the reference SHA-256 with no new target errors, no reads ≥40 ms and a 27.116 ms maximum. Combined Docker engine, wire and both API configurations passed. Linux tests: 21 passed, 1 ignored; Clippy clean.
+
 ## Queued responses after NOP-Out
 
 On 2026-12-17T12:24:24.000095Z the isolated target received a NOP-Out. A SCSI request arrived 4 µs later and completed in 2 µs, but transmission did not start until 2026-12-17T12:24:34.000156Z, just before the next probe went out. Four snapshots during the stall showed no pending backing reads, empty kernel socket queues and unchanged retransmission counts. These intervals use one server clock. The client measured 10.000390 s. While handling a reserved-ITT NOP-Out, `iscsi_task_tx_start` took its no-data branch even with another response on `tx_clist`. The old branch disabled EPOLLOUT until another event re-enabled it.

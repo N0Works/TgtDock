@@ -72,6 +72,10 @@ After consuming a NOP-Out that requires no reply, keep writable-event notificati
 
 Keep the single-writer guard until TGT releases the session. A new login must not evict the existing writer. Do not change host TCP settings, infer liveness from a dashboard poll or force logout from the management service.
 
+### Immediate 4 KiB reads
+
+After TGT admits a command, its `rdwr` backend may try one `preadv2(RWF_NOWAIT)` on the already open single RAW file for an in-range, unflagged READ(10) or READ(16) with matching 4096-byte CDB and transport lengths. Only a full read completes synchronously. On any other result, including short reads or unsupported filesystems, submit the entire original request to the ordinary worker and use its result. Never wait for the scan handoff in the event loop. Armed handoffs, split layouts, special open flags, writes and flushes stay on the existing path. Do not allocate a second cache or alter read pulse and ordering rules.
+
 ### Read pulse (experimental, default off)
 
 Only the exact container environment value `TGTDOCK_READ_PULSE=1` turns the server default on. Store `read_pulse` as `inherit`, `on` or `off` in each disk's existing JSON record. New disks and legacy records without the field inherit. The dashboard exposes `read_pulse_default` (boolean) and each disk's saved mode. Show the current default in the disk selector. Explicit modes survive changes to the environment.

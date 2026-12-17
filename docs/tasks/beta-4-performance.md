@@ -15,7 +15,7 @@
 
 ## Current position
 
-**Next:** TASK 2.1, verify socket policy before any CUBIC trial. Use the [adopted probe ACK behavior](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply) as A for subsequent experiments, not the inactive hint in the older lab image. TASK 1.1 remains partial: the server timing includes backing I/O and instrumentation cost was not independently bounded. Use read-only workloads on the identified 8 GiB test disk at port 3261 only. Only isolated trial builds and clean lab reconnects are in scope. No production sessions, host setting changes, push, release or deployment. Stability work moves to [beta.5](beta-5-stability.md).
+**Next: TASK 6.1.** Use the [adopted 4 KiB path](../validation.md#beta4-trial-5-immediate-reads), [transmit queue fix](../validation.md#queued-responses-after-nop-out) and [probe ACK](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply) in both arms. CUBIC was deferred; the [smaller cap](../validation.md#beta4-trial-3-data-in-sizing) and [eventfd](../validation.md#beta4-trial-4-tgt-io-completion-notification) were rejected. Use read-only workloads on the verified 8 GiB test disk on port 3261 only. No production sessions, host setting changes, push or deployment. Stability work moves to [beta.5](beta-5-stability.md).
 
 ## TASK 1. Investigate and mitigate intermittent 41 ms reads
 
@@ -24,6 +24,7 @@
 ### Subtasks
 
 - [ ] **1.1** Verify the fixture and reproduce the tail with beta.3. Separate Windows completion, TGT processing, backing reads and TCP timing. Bound instrumentation overhead.
+  - Trial 4 separated backing I/O, but diagnostic overhead in the original probe comparison was not independently bounded.
 - [x] **1.2** Test a cause-specific change against A. Preserve read data, protocol ordering and idle behavior.
 - [x] **1.3** Obtain the user decision and verify the resulting baseline before TASK 2.
 
@@ -35,6 +36,8 @@
 ## TASK 2. Compare CUBIC with the existing TCP choices
 
 - [ ] **TASK 2 complete**
+
+Deferred: the Unraid trial exposes only Reno and BBR in both available and allowed lists, with BBR on the socket. Resume on a comparable host that already allows CUBIC. Do not change host policy.
 
 ### Subtasks
 
@@ -52,24 +55,53 @@
 
 ### Subtasks
 
-- [ ] **3.1** Verify negotiated receive and burst limits and actual Data-In segmentation. Test a single compliant sizing change with equivalent logins.
-- [ ] **3.2** Obtain the user decision and verify the resulting baseline before TASK 4.
+- [x] **3.1** Verify negotiated receive and burst limits and actual Data-In segmentation. Test a single compliant sizing change with equivalent logins.
+- [x] **3.2** Obtain the user decision and verify the resulting baseline before TASK 4.
 
 ### Acceptance criteria
 
 - [ ] **3.A** Compare throughput, PDU counts and latency on small and large transfers. Verify bounds, sequence and byte correctness.
-- [ ] **3.B** Apply the decision and commit any adopted change with coverage.
+  - The rejected variant was not independently checked for every byte and DataSN. Keep it out of the product.
+- [x] **3.B** Apply the decision and commit any adopted change with coverage.
 
 ## TASK 4. Evaluate TGT internal I/O processing
 
-- [ ] **TASK 4 complete**
+- [x] **TASK 4 complete**
 
 ### Subtasks
 
-- [ ] **4.1** Separate queue, worker and backing I/O time. Compare a targeted change at matched request sizes and depths.
-- [ ] **4.2** Obtain the user decision and verify the resulting beta.4 baseline.
+- [x] **4.1** Separate queue, worker and backing I/O time. Compare a targeted change at matched request sizes and depths.
+- [x] **4.2** Obtain the user decision and verify the resulting beta.4 baseline.
 
 ### Acceptance criteria
 
-- [ ] **4.A** Compare small-read latency, throughput and CPU. Preserve disk identity, split boundaries, error reporting, flush and durability semantics without new privileges.
-- [ ] **4.B** Apply the decision and commit any adopted change with coverage. Confirm the integrated baseline against the original controls.
+- [x] **4.A** Compare small-read latency, throughput and CPU. Preserve disk identity, split boundaries, error reporting, flush and durability semantics without new privileges.
+- [x] **4.B** Apply the decision and commit any adopted change with coverage. Confirm the integrated baseline against the original controls.
+
+## TASK 5. Compare immediate cached reads
+
+- [x] **TASK 5 complete**
+
+### Subtasks
+
+- [x] **5.1** Compare the existing worker path with bounded `RWF_NOWAIT` reads and measure actual hits and fallbacks.
+- [x] **5.2** Obtain the user decision and verify the resulting baseline before trial 6.
+
+### Acceptance criteria
+
+- [x] **5.A** Compare client latency, throughput and CPU at matched loads. Check read contents and errors. Keep unsupported and incomplete reads on the worker path.
+- [x] **5.B** Retain A unless explicitly adopted. Verify and locally commit any adopted change with regression coverage.
+
+## TASK 6. Compare adaptive polling
+
+- [ ] **TASK 6 complete**
+
+### Subtasks
+
+- [ ] **6.1** Compare sleeping workers with bounded active waiting after recent requests on the accepted baseline.
+- [ ] **6.2** Obtain the user decision and verify the final baseline.
+
+### Acceptance criteria
+
+- [ ] **6.A** Measure latency, throughput, active and idle CPU, and verify fallback to sleeping without lost requests.
+- [ ] **6.B** Retain A unless explicitly adopted. Verify and locally commit any adopted change with regression coverage.
