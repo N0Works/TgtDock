@@ -47,7 +47,7 @@ def login(sock):
     raise AssertionError('login did not transition')
 
 
-def command(sock, sn, status, read):
+def command(sock, sn, status, read, prefix=b''):
     req = bytearray(48)
     req[:2] = bytes([1, 0xc1 if read else 0x81])
     req[9] = 1  # LUN 1
@@ -55,7 +55,7 @@ def command(sock, sn, status, read):
     if read:  # READ(10); otherwise TEST UNIT READY
         req[32] = 0x28
         req[40] = len(pattern) // 512
-    sock.sendall(req)
+    sock.sendall(prefix + req)
     result = bytearray()
     while True:
         h, data = receive(sock)
@@ -106,8 +106,11 @@ def exercise_probes():
             reply[16:20] = b'\xff' * 4
             struct.pack_into('!II', reply, 24, sn, status)
             reply[20:24] = tag
-            sock.sendall(reply)
-            status = command(sock, sn, status, True)
+            # Queue a synchronous TUR behind the no-response NOP-Out in one write.
+            # It must not need the next one-second probe to re-enable transmission.
+            sock.settimeout(.5)
+            status = command(sock, sn, status, sn == 3, reply)
+            sock.settimeout(4)
             previous = tag
         h, _ = receive(sock)
         assert h[0] == 0x20 and h[20:24] != previous

@@ -96,7 +96,7 @@
 --- a/usr/iscsi/iscsid.c
 +++ b/usr/iscsi/iscsid.c
 @@ -0,0 +1 @@
-+/* Modified by TgtDock contributors, 2026-12-13 UTC: login ACLs and session limits. GPL-2.0-only. */
++/* Modified by TgtDock contributors, 2026-12-17 UTC: login ACLs, session limits and NOP handling. GPL-2.0-only. */
 @@ -567 +567 @@
 -		if (ip_acl(conn->tid, conn) && iqn_acl(conn->tid, conn)) {
 +		if (ip_acl(conn->tid, conn) || iqn_acl(conn->tid, conn)) {
@@ -113,6 +113,16 @@
 @@ -2227 +2235 @@
 -			conn->tp->ep_nop_reply(be32_to_cpu(task->req.ttt));
 +			conn->tp->ep_nop_reply(conn, be32_to_cpu(task->req.ttt));
+@@ -2377,4 +2385,7 @@
+ nodata:
+-	dprintf("no more data\n");
+-	conn->tp->ep_event_modify(conn, EPOLLIN);
++	/* A consumed NOP-Out may still have responses queued behind it. */
++	if (list_empty(&conn->tx_clist)) {
++		dprintf("no more data\n");
++		conn->tp->ep_event_modify(conn, EPOLLIN);
++	}
+ 	return -EAGAIN;
 --- a/usr/iscsi/transport.h
 +++ b/usr/iscsi/transport.h
 @@ -42 +42 @@

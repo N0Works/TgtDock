@@ -68,6 +68,8 @@ A confirmed deletion interrupted before the row is removed stays in `deleting`. 
 
 Start TgtDock’s private `tgtd` with `nop_interval=10,nop_count=3` for both new and restored targets. TGT sends an iSCSI NOP-In every 10 seconds. A NOP-Out with reserved ITT and the outstanding, non-reserved probe tag on the same TCP connection resets its missed-reply counter. Only then request `TCP_QUICKACK` once on that socket to reduce the wait for the next command. This is independent of read pulse. Failure of the hint does not undo the reply or close the connection. Do not change probe timing or send additional iSCSI messages for this optimization. After three unanswered probes, TGT closes the unresponsive connection on the next check. This normally takes about 30–40 seconds from loss of responsiveness, not a guaranteed client reconnect time. A long stall can also cause a disconnect; do not assume in-flight writes completed.
 
+After consuming a NOP-Out that requires no reply, keep writable-event notification enabled while the connection still has queued responses. Disable it only when the transmit queue is empty. Never require another command or probe to release an already completed response.
+
 Keep the single-writer guard until TGT releases the session. A new login must not evict the existing writer. Do not change host TCP settings, infer liveness from a dashboard poll or force logout from the management service.
 
 ### Read pulse (experimental, default off)
