@@ -180,7 +180,7 @@ pub fn verify(block: &str, d: &Disk) -> Result<()> {
     Ok(())
 }
 
-pub fn set_read_pulse(id: i64, enabled: bool) -> Result<()> {
+pub fn set_target(id: i64, name: &str, value: &str) -> Result<()> {
     adm(
         &[
             "-m",
@@ -190,9 +190,9 @@ pub fn set_read_pulse(id: i64, enabled: bool) -> Result<()> {
             "-t",
             &id.to_string(),
             "-n",
-            "read_pulse",
+            name,
             "-v",
-            if enabled { "1" } else { "0" },
+            value,
         ],
         None,
     )?;
@@ -283,7 +283,7 @@ pub fn remove(d: &Disk) -> Result<()> {
     Ok(())
 }
 
-pub fn publish(d: &Disk, secret: &str, reclaim: bool) -> Result<()> {
+pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Result<()> {
     let tid = d.id.to_string();
     let path = d.path();
     let user = d.user();
@@ -298,7 +298,10 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool) -> Result<()> {
         &["-m", "target", "-o", "new", "-t", &tid, "-T", &d.iqn()],
         None,
     )?;
-    set_read_pulse(d.id, d.read_pulse.enabled())?;
+    set_target(d.id, "read_pulse", d.read_pulse.value())?;
+    if congestion != "host" {
+        set_target(d.id, "tcp_congestion", congestion)?;
+    }
     adm(
         &[
             "-m",

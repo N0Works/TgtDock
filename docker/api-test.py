@@ -36,6 +36,7 @@ api('images',401)
 api('cleanup',401,id='unknown',action='quarantine')
 api('dashboard',401)
 change('read_pulse',401,id=1,mode='on')
+change('tcp_congestion',401,id=1,mode='reno')
 api('optimize',401,apply=True)
 api('schedule',401,daily='19:00')
 api('canceloptimization',401)
@@ -163,6 +164,18 @@ def check_pulse(mode, enabled):
             assert line in params.splitlines(), line
 
 
+allowed = Path('/proc/sys/net/ipv4/tcp_allowed_congestion_control').read_text().split()
+choices = [mode for mode in ('bbr', 'reno') if mode in allowed]
+default_cc = os.getenv('TGTDOCK_TCP_CONGESTION')
+if default_cc not in choices:
+    default_cc = 'host'
+assert dashboard['tcp_default'] == default_cc and dashboard['tcp_allowed'] == choices
+assert api('dashboard')['disks'][0]['tcp_congestion'] == 'inherit'
+for mode in {'bbr', 'reno'} - set(choices):
+    change('tcp_congestion',409,id=1,mode=mode)
+assert api('dashboard')['disks'][0]['tcp_congestion'] == 'inherit'
+assert 'reno' in choices
+change('tcp_congestion',id=1,mode='reno')
 check_pulse('inherit', None)
 change('read_pulse',409,id=999,mode='on')
 change('read_pulse',id=1,mode='off')
@@ -195,11 +208,27 @@ def wait_state(state, timeout=5):
     raise AssertionError('disk did not reach ' + state)
 
 
+def check_tcp(mode):
+    row = api('dashboard')['disks'][0]
+    assert row['connected'] and row['tcp_congestion'] == mode
+    expected = default_cc if mode == 'inherit' else mode
+    if expected == 'host':
+        expected = Path('/proc/sys/net/ipv4/tcp_congestion_control').read_text().strip()
+    # Inspect the server socket, not the persisted setting or the initiator.
+    lines = subprocess.check_output(['ss', '-Htin', 'sport = :3260'], text=True, timeout=5).splitlines()
+    assert len(lines) == 2 and expected in lines[1].split(), (expected, lines)
+    return lines[0].split()[-1]
+
+
 # Keep a client logged in while checking session detection and removal guards.
 with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as pc:
     try:
         wait_state('connected')
         change('unpublish',409,id=1)
+        peer = check_tcp('reno')
+        for mode in ['inherit', *choices, 'reno']:
+            change('tcp_congestion',id=1,mode=mode)
+            assert check_tcp(mode) == peer
         for mode, enabled in [('on', True), ('off', False), ('inherit', os.getenv('TGTDOCK_READ_PULSE') == '1'), ('on', True)]:
             change('read_pulse',id=1,mode=mode)
             check_pulse(mode, enabled)
@@ -220,6 +249,7 @@ with tempfile.TemporaryFile() as log:
     with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as pc:
         try:
             wait_state('connected')
+            check_tcp('reno')
             server.terminate()
             time.sleep(32)
             assert server.poll() is None and targets(server) == [row['target']]
@@ -243,6 +273,9 @@ api('login',password=password)
 restored = api('dashboard')['disks'][0]
 assert restored['target'] == row['target'] and restored['state'] == 'published'
 check_pulse('on', True)
+change('tcp_congestion',id=1,mode='inherit')
+assert api('dashboard')['disks'][0]['tcp_congestion'] == 'inherit'
+print('PASS: TCP selection, same live socket, host fallback and restored login')
 change('read_pulse',id=1,mode='inherit')
 check_pulse('inherit', os.getenv('TGTDOCK_READ_PULSE') == '1')
 print('PASS: offline, live and restored read pulse, including server default and liveness settings')

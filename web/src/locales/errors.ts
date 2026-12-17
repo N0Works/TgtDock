@@ -25,6 +25,7 @@ const korean: Record<string, string> = {
   "Invalid disk record": "디스크 등록 정보가 올바르지 않습니다.",
   "Unknown storage": "저장소를 찾을 수 없습니다.",
   "Storage offline": "저장소가 오프라인입니다.",
+  "TCP congestion control unavailable": "이 서버에서 사용할 수 없는 TCP 혼잡 제어 방식입니다.",
   "Review incomplete disk operation": "완료하지 못한 디스크 작업을 먼저 확인하세요.",
   "Unpublish this disk first": "먼저 디스크 게시를 해제하세요.",
   "Unpublish before adding storage without reclaim": "새 조각을 저장할 위치에서 공간 반환을 지원하지 않습니다. PC 연결을 끊고 게시를 해제한 뒤 확장하세요.",

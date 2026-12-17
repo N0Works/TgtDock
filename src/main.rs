@@ -353,6 +353,7 @@ async fn main() -> Result<()> {
     };
     let locations = storage::Location::load(&db)?;
     let store = Store {
+        tcp: disks::TcpPolicy::load(),
         db,
         locations,
         portal: portal.to_string(),

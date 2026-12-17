@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Add an opt-in iSCSI [read pulse](docs/validation.md#read-pulse) for intermittent read stalls. The server default is off unless `TGTDOCK_READ_PULSE=1`. Override it per disk in the dashboard without reconnecting. The normal connection timeout is unchanged.
+- Add per-disk [TCP congestion control](docs/validation.md#tcp-congestion-control). Keep the host algorithm by default or opt in to Reno or BBR where allowed. Live changes require no reconnect or host sysctl changes.
+- Add an opt-in 1 ms iSCSI [read pulse](docs/validation.md#read-pulse) for intermittent read stalls. The server default is off unless `TGTDOCK_READ_PULSE=1`. Override it per disk in the dashboard without reconnecting. The normal connection timeout is unchanged.
 
 ## v0.1.0-beta.1 — 2026-12-16
 

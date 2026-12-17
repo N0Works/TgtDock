@@ -18,6 +18,14 @@ test("preserve identifiers and confirmation text in both languages", () => {
   assert.equal(ko.counts("1,024", "3"), "미등록 1,024개 · 격리 3개");
 });
 
+test("TCP selection identifies the default and unavailable overrides", () => {
+  for (const t of [en, ko]) {
+    assert.ok(t.tcpDefault(t.tcpHost).includes(t.tcpHost));
+    assert.match(t.tcpUnavailable("BBR", "Reno"), /BBR.*Reno/);
+  }
+  assert.match(koreanError("TCP congestion control unavailable"), /TCP 혼잡 제어/);
+});
+
 test("split disk placement and limits are localized", () => {
   for (const t of [en, ko]) {
     assert.match(t.partSummary(125, 4), /125.*4 GiB/);

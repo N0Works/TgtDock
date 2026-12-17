@@ -53,6 +53,8 @@ jobs:
           assert template.findtext('Privileged') == 'false'
           pulse = template.find("Config[@Target='TGTDOCK_READ_PULSE']")
           assert pulse.get('Default') == pulse.text == '0'
+          tcp = template.find("Config[@Target='TGTDOCK_TCP_CONGESTION']")
+          assert tcp.get('Default') == tcp.text == 'host'
           assert '--cap-drop=ALL' in template.findtext('ExtraParams').split()
           code = template.find("Config[@Target='SETUP_CODE']")
           assert code.get('Mask') == 'true' and not code.get('Default') and not code.text

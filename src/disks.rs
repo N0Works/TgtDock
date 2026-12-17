@@ -25,11 +25,67 @@ pub enum ReadPulse {
 }
 
 impl ReadPulse {
-    pub fn enabled(self) -> bool {
+    pub fn value(self) -> &'static str {
         match self {
-            Self::Inherit => std::env::var("TGTDOCK_READ_PULSE").as_deref() == Ok("1"),
-            Self::On => true,
-            Self::Off => false,
+            Self::Inherit if std::env::var("TGTDOCK_READ_PULSE").as_deref() == Ok("1") => "1",
+            Self::On => "1",
+            _ => "0",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Congestion {
+    #[default]
+    Inherit,
+    Bbr,
+    Reno,
+}
+
+impl Congestion {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Inherit => "host",
+            Self::Bbr => "bbr",
+            Self::Reno => "reno",
+        }
+    }
+}
+
+pub struct TcpPolicy {
+    allowed: Vec<Congestion>,
+    default: &'static str,
+}
+
+impl TcpPolicy {
+    pub fn load() -> Self {
+        let allowed = fs::read_to_string("/proc/sys/net/ipv4/tcp_allowed_congestion_control")
+            .unwrap_or_default();
+        let requested = std::env::var("TGTDOCK_TCP_CONGESTION").unwrap_or_default();
+        Self::new(&allowed, &requested)
+    }
+
+    fn new(allowed: &str, requested: &str) -> Self {
+        let allowed: Vec<_> = [Congestion::Bbr, Congestion::Reno]
+            .into_iter()
+            .filter(|mode| allowed.split_whitespace().any(|s| s == mode.name()))
+            .collect();
+        let default = allowed
+            .iter()
+            .find(|m| m.name() == requested)
+            .map_or("host", |m| m.name());
+        if !requested.is_empty() && requested != default {
+            eprintln!("TGTDOCK_TCP_CONGESTION unavailable; using the host default");
+        }
+        Self { allowed, default }
+    }
+
+    fn resolve(&self, mode: Congestion) -> &'static str {
+        if self.allowed.contains(&mode) {
+            mode.name()
+        } else {
+            self.default
         }
     }
 }
@@ -38,6 +94,8 @@ impl ReadPulse {
 pub struct Disk {
     #[serde(default)]
     pub read_pulse: ReadPulse,
+    #[serde(default)]
+    tcp_congestion: Congestion,
     pub id: i64,
     pub(crate) name: String,
     pub(crate) location: String,
@@ -108,6 +166,11 @@ pub enum Action {
         id: i64,
         mode: ReadPulse,
     },
+    #[serde(rename = "tcp_congestion")]
+    TcpCongestion {
+        id: i64,
+        mode: Congestion,
+    },
     Publish {
         id: i64,
     },
@@ -127,6 +190,7 @@ pub enum Action {
 }
 
 pub struct Store {
+    pub tcp: TcpPolicy,
     pub db: Connection,
     pub locations: Vec<Location>,
     pub portal: String,
@@ -220,7 +284,7 @@ impl Store {
         if d.split.is_some() {
             parts::manifest(d.path(), d.gib, &files)?;
         }
-        let result = engine::publish(d, &secret, reclaim);
+        let result = engine::publish(d, &secret, reclaim, self.tcp.resolve(d.tcp_congestion));
         if d.split.is_some() {
             let _ = fs::remove_file(d.path());
         }
@@ -361,10 +425,12 @@ impl Store {
                     _ => "review",
                 }
             };
-            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"read_pulse":d.read_pulse}));
+            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"read_pulse":d.read_pulse,"tcp_congestion":d.tcp_congestion}));
         }
         Ok(
-            json!({"portal":self.portal,"read_pulse_default":ReadPulse::Inherit.enabled(),"ready":live.is_some(),"locations":self.locations,"disks":rows}),
+            json!({"portal": self.portal, "ready": live.is_some(), "locations": self.locations,
+                "read_pulse_default": ReadPulse::Inherit.value() == "1", "disks": rows,
+                "tcp_default": self.tcp.default, "tcp_allowed": self.tcp.allowed}),
         )
     }
     pub fn change(&mut self, action: Action) -> Result<()> {
@@ -375,6 +441,7 @@ impl Store {
             Action::Create { .. } => return self.create(action),
             Action::Publish { id }
             | Action::ReadPulse { id, .. }
+            | Action::TcpCongestion { id, .. }
             | Action::Unpublish { id }
             | Action::Delete { id, .. }
             | Action::Grow { id, .. } => *id,
@@ -384,7 +451,24 @@ impl Store {
             .into_iter()
             .find(|d| d.id == id)
             .context("Unknown disk")?;
-        if let Action::ReadPulse { mode, .. } = action {
+        let setting = match action {
+            Action::ReadPulse { mode, .. } => {
+                let previous = d.read_pulse.value();
+                d.read_pulse = mode;
+                Some(("read_pulse", previous, mode.value()))
+            }
+            Action::TcpCongestion { mode, .. } => {
+                ensure!(
+                    mode == Congestion::Inherit || self.tcp.allowed.contains(&mode),
+                    "TCP congestion control unavailable"
+                );
+                let previous = self.tcp.resolve(d.tcp_congestion);
+                d.tcp_congestion = mode;
+                Some(("tcp_congestion", previous, self.tcp.resolve(mode)))
+            }
+            _ => None,
+        };
+        if let Some((name, previous, value)) = setting {
             self.pieces(&d)?;
             let live = engine::show()?;
             let published = match (d.phase.as_str(), engine::report(&live, &d)?) {
@@ -395,17 +479,15 @@ impl Store {
                 }
                 _ => anyhow::bail!("Review incomplete disk operation"),
             };
-            let previous = d.read_pulse;
-            d.read_pulse = mode;
             let tx = self.db.transaction()?;
             d.persist(&tx)?;
             if !published {
                 return Ok(tx.commit()?);
             }
             // A CLI timeout may follow a successful update. Restore the old policy on either failure.
-            let result = engine::set_read_pulse(id, mode.enabled()).and_then(|()| Ok(tx.commit()?));
+            let result = engine::set_target(id, name, value).and_then(|()| Ok(tx.commit()?));
             if result.is_err() {
-                engine::set_read_pulse(id, previous.enabled())?;
+                engine::set_target(id, name, previous)?;
             }
             return result;
         }
@@ -535,6 +617,7 @@ impl Store {
         .context("Cannot reserve disk name")?;
         let mut d = Disk {
             read_pulse: ReadPulse::Inherit,
+            tcp_congestion: Congestion::Inherit,
             id: tx.last_insert_rowid(),
             name,
             location,
@@ -577,8 +660,26 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(disk.read_pulse, ReadPulse::Inherit));
+        assert!(matches!(disk.tcp_congestion, Congestion::Inherit));
         for mode in [json!(true), json!(null), json!("auto"), json!(1)] {
             let req = json!({"action":"read_pulse","id":1,"mode":mode});
+            assert!(serde_json::from_value::<Action>(req).is_err());
+        }
+    }
+
+    #[test]
+    fn congestion_uses_only_supported_algorithms_and_preserves_inheritance() {
+        use Congestion::*;
+        let policy = TcpPolicy::new("reno cubic bbr\n", "reno");
+        assert_eq!(policy.resolve(Inherit), "reno");
+        assert_eq!(policy.resolve(Bbr), "bbr");
+        let moved = TcpPolicy::new("reno cubic bbr2", "bbr");
+        assert_eq!(moved.resolve(Inherit), "host");
+        assert_eq!(moved.resolve(Bbr), "host");
+        assert_eq!(moved.resolve(Reno), "reno");
+        assert_eq!(TcpPolicy::new("", "reno").resolve(Reno), "host");
+        for mode in [json!(true), json!(null), json!("host"), json!("reno,bbr")] {
+            let req = json!({"action":"tcp_congestion","id":1,"mode":mode});
             assert!(serde_json::from_value::<Action>(req).is_err());
         }
     }

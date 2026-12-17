@@ -14,6 +14,8 @@ type Location = {
   reclaim: boolean;
   read_only: boolean;
 };
+type Congestion = "bbr" | "reno";
+const tcpNames = { bbr: "BBR", reno: "Reno" };
 type Disk = {
   id: number;
   name: string;
@@ -23,6 +25,7 @@ type Disk = {
   phase: string;
   connected: boolean;
   read_pulse: "inherit" | "on" | "off";
+  tcp_congestion: "inherit" | Congestion;
   size: number;
   allocated: number | null;
   ip: string;
@@ -49,6 +52,8 @@ type Data = {
   ready: boolean;
   setup_code_present: boolean;
   read_pulse_default: boolean;
+  tcp_default: "host" | Congestion;
+  tcp_allowed: Congestion[];
   portal: string;
   locations: Location[];
   disks: Disk[];
@@ -474,6 +479,7 @@ function Details({
   const canStop = ["publishing", "published", "unpublishing"].includes(
     disk.phase,
   );
+  const tcpDefault = data.tcp_default === "host" ? t.tcpHost : tcpNames[data.tcp_default];
   const offline = disk.state === "offline";
   const waiting = disk.state === "published";
   const [address, port] = data.portal.split(":");
@@ -515,16 +521,32 @@ function Details({
         </p>
       )}
       {(offline || waiting || disk.state === "connected") && (
-        <label>
-          {t.readPulse}
-          <select value={disk.read_pulse} onChange={(e) =>
-            save({ action: "read_pulse", id: disk.id, mode: e.target.value })
-          }>
-            <option value="inherit">{t.pulseDefault(data.read_pulse_default)}</option>
-            <option value="on">{t.pulseOn}</option>
-            <option value="off">{t.pulseOff}</option>
-          </select>
-        </label>
+        <>
+          <label>
+            {t.readPulse}
+            <select value={disk.read_pulse} onChange={(e) =>
+              save({ action: "read_pulse", id: disk.id, mode: e.target.value })
+            }>
+              <option value="inherit">{t.pulseDefault(data.read_pulse_default)}</option>
+              <option value="on">{t.pulseOn}</option>
+              <option value="off">{t.pulseOff}</option>
+            </select>
+          </label>
+          <label>
+            {t.tcpCongestion}
+            <select value={disk.tcp_congestion} onChange={(e) =>
+              save({ action: "tcp_congestion", id: disk.id, mode: e.target.value })
+            }>
+              <option value="inherit">{t.tcpDefault(tcpDefault)}</option>
+              {disk.tcp_congestion !== "inherit" && !data.tcp_allowed.includes(disk.tcp_congestion) && (
+                <option value={disk.tcp_congestion} disabled>
+                  {t.tcpUnavailable(tcpNames[disk.tcp_congestion], tcpDefault)}
+                </option>
+              )}
+              {data.tcp_allowed.map((mode) => <option key={mode} value={mode}>{tcpNames[mode]}</option>)}
+            </select>
+          </label>
+        </>
       )}
       {offline && !action && (
         <>
@@ -923,7 +945,7 @@ function Dashboard() {
     try {
       await api("change", { request });
       const fresh = await reload();
-      if (request.action === "read_pulse") return;
+      if (request.action === "read_pulse" || request.action === "tcp_congestion") return;
       const next = request.action === "create"
         ? fresh?.disks.find((d) => d.name === request.name)
         : request.action === "publish" && fresh?.disks.find((d) => d.id === request.id);

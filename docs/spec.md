@@ -76,9 +76,17 @@ Only the exact container environment value `TGTDOCK_READ_PULSE=1` turns the serv
 
 Use the authenticated `/api` request `{"op":"change","request":{"action":"read_pulse","id":1,"mode":"inherit"}}`. Validate the mode, disk files, phase and target identity. Allow verified offline, published and connected disks only. For an offline disk, save the setting for the next publish. Apply the resolved policy before admitting clients on publish or restore. For a live target, update only its TCP sessions via `tgtadm` without disconnecting or modifying the LUN. Disabling cancels pending timers; an already queued message may still arrive. Roll back the pending database write on failure and attempt to restore the previous target policy if the command or commit fails.
 
-When enabled, after a successful READ(6/10/12/16) final Data-In carrying status, arm a per-connection monotonic one-shot timer for 4 ms. Received bytes cancel the pending hint; a later qualifying read replaces the deadline. Skip it if the connection is closing, has other work, has a partial or waiting request, or is waiting for a liveness reply. Never queue periodic traffic from an idle session. Timer failure disables the hint, not storage access.
+When enabled, after a successful READ(6/10/12/16) final Data-In carrying status, arm a per-connection monotonic one-shot timer for 1 ms. Received bytes cancel the pending hint; a later qualifying read replaces the deadline. Skip it if the connection is closing, has other work, has a partial or waiting request, or is waiting for a liveness reply. Never queue periodic traffic from an idle session. Timer failure disables the hint, not storage access.
 
 On expiry use TGT's existing transmit queue for an empty unsolicited NOP-In with both tags set to `0xffffffff`. It requests no NOP-Out, does not advance StatSN and does not change the normal probe token, interval or missed-reply budget ([RFC 7143 §11.19](https://www.rfc-editor.org/rfc/rfc7143#section-11.19)). Release the timer on connection close. No ICMP, system-wide TCP changes, extra capabilities, disk format or write policy changes. The deadline is not a latency guarantee. See [validation and limitations](validation.md#read-pulse).
+
+### TCP congestion control
+
+`TGTDOCK_TCP_CONGESTION` accepts `host` (default), `reno` or `bbr`. At startup intersect the latter two with Linux `tcp_allowed_congestion_control` in the container's network namespace. Missing permission data means no overrides. An invalid or unavailable global choice logs a warning and falls back to `host`. Do not load modules, change sysctls, add capabilities, change `TCP_CORK` or affect HTTPS. Keep read pulse independent.
+
+Use the same authenticated change and rollback rules as read pulse with `{"action":"tcp_congestion","id":1,"mode":"inherit"}`. Valid disk modes are `inherit` (also for legacy records), `reno` and `bbr`. Reject unavailable overrides. Dashboard fields `tcp_default`, `tcp_allowed` and each disk's `tcp_congestion` distinguish the server policy from the saved selection. If a saved override becomes unavailable on restart, keep it, show the fallback and use the server default instead of blocking publication.
+
+Set `TCP_CONGESTION` only on the selected target's TCP sockets at login and on live updates. Returning to `host` restores each socket's original algorithm. A live kernel refusal fails the update. A login-time refusal logs a warning and keeps the original socket algorithm so storage stays reachable. The dashboard describes policy, not per-socket telemetry.
 
 ### Split images (preview)
 

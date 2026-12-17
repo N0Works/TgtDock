@@ -3,34 +3,36 @@
 @@ -0,0 +1,2 @@
 +/* Modified by TgtDock contributors, 2026-12-15 UTC: require an explicit portal. GPL-2.0-only. */
 +/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
-@@ -59 +61,3 @@
+@@ -59 +61,4 @@
 -	long ttt;
 +	long ttt;
 +	int pulse_fd;
 +	int pulse_pending;
-@@ -74 +78 @@
++	char original_cc[32];
+@@ -74 +79 @@
 -static int iscsi_send_ping_nop_in(struct iscsi_tcp_connection *tcp_conn)
 +static int iscsi_queue_nop_in(struct iscsi_tcp_connection *tcp_conn, uint32_t ttt)
-@@ -79,2 +83,4 @@
+@@ -79,2 +84,4 @@
  	task = iscsi_tcp_alloc_task(&tcp_conn->iscsi_conn, 0);
 +	if (!task)
 +		return -ENOMEM;
  	task->conn = conn;
-@@ -85 +91 @@
+@@ -85 +92 @@
 -	task->req.ttt = cpu_to_be32(tcp_conn->ttt);
 +	task->req.ttt = cpu_to_be32(ttt);
-@@ -93 +99,3 @@
+@@ -93 +100,4 @@
 +#include "td_read_pulse.h"
++#include "td_congestion.h"
 +
  static void iscsi_tcp_nop_work_handler(void *data)
-@@ -120 +128 @@
+@@ -120 +130 @@
 -		iscsi_send_ping_nop_in(tcp_conn);
 +		iscsi_queue_nop_in(tcp_conn, tcp_conn->ttt);
-@@ -252,2 +260,3 @@
+@@ -252,2 +262,3 @@
  	tcp_conn->fd = fd;
 +	tcp_conn->pulse_fd = -1;
  	conn->tp = &iscsi_tcp;
-@@ -447,10 +456,6 @@
+@@ -447,10 +458,6 @@
 -	/* If we were passed any portals on the command line */
 -	if (portal_arguments)
 -		iscsi_param_parse_portals(portal_arguments, 1, 0);
@@ -47,23 +49,25 @@
 +		eprintf("No usable iSCSI portal\n");
 +		return -1;
 +	}
-@@ -495,2 +500,4 @@
+@@ -495,2 +502,6 @@
  		tcp_conn->nop_tick = target->nop_interval;
++		if (set_congestion(tcp_conn, target->tcp_cc))
++			eprintf("TCP congestion control unavailable; keeping socket default\n");
 +		if (target->read_pulse)
 +			pulse_init(tcp_conn);
  		break;
-@@ -506 +513,5 @@
+@@ -506 +517,5 @@
 -	return read(tcp_conn->fd, buf, nbytes);
 +	ssize_t n = read(tcp_conn->fd, buf, nbytes);
 +
 +	if (n > 0)
 +		tcp_conn->pulse_pending = 0;
 +	return n;
-@@ -524,2 +535,3 @@
+@@ -524,2 +539,3 @@
  	setsockopt(tcp_conn->fd, SOL_TCP, TCP_CORK, &opt, sizeof(opt));
 +	pulse_after_read(tcp_conn);
  }
-@@ -531,2 +543,3 @@
+@@ -531,2 +547,3 @@
  	tgt_event_del(tcp_conn->fd);
 +	pulse_close(tcp_conn);
  	conn->state = STATE_CLOSE;
@@ -86,10 +90,12 @@
  			ret = session_create(conn);
 --- a/usr/iscsi/iscsid.h
 +++ b/usr/iscsi/iscsid.h
-@@ -277,0 +278,2 @@
-+	/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
+@@ -277,0 +278,3 @@
++	/* TgtDock per-target TCP settings, 2026-12-17 UTC. GPL-2.0-only. */
 +	int read_pulse;
-@@ -334,0 +337 @@
++	const char *tcp_cc;
+@@ -334,0 +338,2 @@
++extern int iscsi_set_congestion(struct iscsi_target *target, const char *value);
 +extern void iscsi_set_read_pulse(struct iscsi_target *target, int enabled);
 --- a/usr/iscsi/target.c
 +++ b/usr/iscsi/target.c
@@ -98,18 +104,23 @@
 @@ -349 +349 @@
 -		if (ip_acl(target->tid, conn) && iqn_acl(target->tid, conn))
 +		if (ip_acl(target->tid, conn) || iqn_acl(target->tid, conn))
-@@ -471,0 +473,3 @@
-+	/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
+@@ -471,0 +473,4 @@
++	/* TgtDock per-target TCP settings, 2026-12-17 UTC. GPL-2.0-only. */
++	target->tcp_cc = NULL;
 +	target->read_pulse = getenv("TGTDOCK_READ_PULSE") &&
 +		!strcmp(getenv("TGTDOCK_READ_PULSE"), "1");
-@@ -583 +587,6 @@
+@@ -583 +588,9 @@
++		} else if (!strcmp(name, "tcp_congestion")) {
++			return iscsi_set_congestion(target, str) ?
++				TGTADM_INVALID_REQUEST : TGTADM_SUCCESS;
 +		} else if (!strcmp(name, "read_pulse")) {
 +			if (strcmp(str, "0") && strcmp(str, "1"))
 +				break;
 +			iscsi_set_read_pulse(target, str[0] == '1');
 +			return TGTADM_SUCCESS;
  		} else if (!strncmp(name, "nop_count", 9)) {
-@@ -707,0 +717 @@
+@@ -707,0 +721,2 @@
++	concat_printf(b, "tcp_congestion=%s\n", target->tcp_cc ?: "host");
 +	concat_printf(b, "read_pulse=%d\n", target->read_pulse);
 --- a/usr/tgtadm.c
 +++ b/usr/tgtadm.c

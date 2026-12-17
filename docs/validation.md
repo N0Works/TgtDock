@@ -471,6 +471,20 @@ docker run --rm --network=none --cap-drop=ALL --entrypoint python3 tgtdock:api-t
 
 Earlier unassisted trials on other images saw intermittent ~200 ms stalls. File placement, caching, timing, port, and workload varied. These observations do not establish the cause, guarantee an improvement, or measure game startup with this patch. For a controlled follow-up, compare off/on/off with the same dedicated disk, connection and conditions using the per-disk control. Disconnect cleanly if changing the container environment instead. Include split images, more initiators and networks, CPU and traffic cost, and long sequential reads. Never repurpose a live client volume for this test.
 
+## TCP congestion control
+
+Run the engine, wire and API tests below on disposable loopback storage. Check the server end with `ss -Htin 'sport = :3260'` in the API test container before and after each change. Require the same client port and the selected algorithm, a restored override on a fresh login, and no change to the host default. Test unavailable overrides, legacy records, and moving a configuration to a host without its saved algorithm. With two clients on distinct targets, change only one and check both sockets. Verify both languages in the disk panel, including a disabled saved choice with its fallback. The test image includes `ss`; the runtime does not require it.
+
+**2026-12-17T03:51:45Z to 2026-12-17T04:33:19Z — isolated Windows 11 / Unraid 6.18.64 kernel trial.** The same 8 GiB RAW disk and verified 5 GiB file were reused. The two instrumented builds required one reconnect between measurement series, not between settings within each series. DiskSpd 2.3 used unbuffered read-only I/O with one thread. The host used BBR; only the trial socket changed. No helper ping. These are measurements of the experimental builds, not a deployment of the release image.
+
+| Workload | Compared settings | Throughput (MiB/s) | P99.9 (ms) |
+| --- | --- | ---: | ---: |
+| 64 KiB random QD1, BBR, 15 s each | 4 ms → 1 ms pulse | 133.15 → 145.34 | 4.232 → 1.280 |
+| 4 KiB random QD1, 1 ms pulse, three 10–12 s runs each | BBR → Reno | 22.72 → 21.55 | 0.547 → 1.094 |
+| 1 MiB sequential QD8, 1 ms pulse, two alternating 25 s runs each | BBR → Reno | 274.70 → 279.25 | 144.693 → 43.870 |
+
+Repeated values are arithmetic means of the individual run statistics, not pooled percentiles. During a separate 30 s BBR run, three intervals about 10 s apart had a four-segment congestion window and ~48–54 MiB/s of acknowledged data, consistent with [Linux 6.18 BBR ProbeRTT](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.18/net/ipv4/tcp_bbr.c). No consistent benefit from replacing `TCP_CORK` with immediate sends or `MSG_MORE`. A trial adaptive timer over-sent hints on 128 KiB reads and was not retained. The 1 ms timer did not eliminate every ~41 ms outlier. Do not infer game startup time, other networks or a universally faster algorithm from these results.
+
 ## Local API test
 
 ```sh

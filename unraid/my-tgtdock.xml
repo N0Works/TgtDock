@@ -19,4 +19,5 @@
   <Config Name="WebUI port" Target="WEB_PORT" Default="8326" Description="Update the WebUI shortcut if changed." Type="Variable" Display="advanced" Required="true" Mask="false">8326</Config>
   <Config Name="iSCSI port" Target="ISCSI_PORT" Default="3260" Description="TCP port on the storage IP." Type="Variable" Display="advanced" Required="true" Mask="false">3260</Config>
   <Config Name="Read pulse (experimental)" Target="TGTDOCK_READ_PULSE" Default="0" Description="Set to 1 to enable read pulses by default. Override this per disk in the dashboard. Default: off." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="TCP congestion control" Target="TGTDOCK_TCP_CONGESTION" Default="host" Description="Use host (default), reno or bbr for iSCSI sockets. Only algorithms allowed by the kernel can be selected. Override per disk in the dashboard." Type="Variable" Display="advanced" Required="false" Mask="false">host</Config>
 </Container>

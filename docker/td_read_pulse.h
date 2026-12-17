@@ -78,7 +78,7 @@ static void pulse_after_read(struct iscsi_tcp_connection *tcp)
 {
 	struct iscsi_connection *conn = &tcp->iscsi_conn;
 	const struct iscsi_cmd *cmd;
-	const struct itimerspec once = { .it_value.tv_nsec = 4000000 };
+	const struct itimerspec once = { .it_value.tv_nsec = 1000000 };
 
 	if (tcp->pulse_fd < 0 || conn->state != STATE_SCSI || !conn->tx_task ||
 	    conn->rsp.bhs.opcode != ISCSI_OP_SCSI_DATA_IN || !conn->rsp.datasize ||
