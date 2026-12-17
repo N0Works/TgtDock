@@ -5,6 +5,7 @@
 
 static void pulse_close(struct iscsi_tcp_connection *tcp)
 {
+	tcp->pulse_pending = 0;
 	if (tcp->pulse_fd >= 0) {
 		tgt_event_del(tcp->pulse_fd);
 		close(tcp->pulse_fd);
@@ -41,10 +42,9 @@ static void pulse_expired(int fd, int events, void *data)
 
 static void pulse_init(struct iscsi_tcp_connection *tcp)
 {
-	const char *enabled = getenv("TGTDOCK_READ_PULSE");
 	int fd;
 
-	if (!enabled || strcmp(enabled, "1") || tcp->pulse_fd >= 0)
+	if (tcp->pulse_fd >= 0)
 		return;
 	fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 	if (fd < 0 || tgt_event_add(fd, EPOLLIN, pulse_expired, tcp)) {
@@ -54,6 +54,24 @@ static void pulse_init(struct iscsi_tcp_connection *tcp)
 		return;
 	}
 	tcp->pulse_fd = fd;
+}
+
+/* Management and TCP callbacks run on the same TGT event loop. */
+void iscsi_set_read_pulse(struct iscsi_target *target, int enabled)
+{
+	struct iscsi_tcp_connection *tcp;
+
+	target->read_pulse = enabled;
+	list_for_each_entry(tcp, &iscsi_tcp_conn_list, tcp_conn_siblings) {
+		struct iscsi_connection *conn = &tcp->iscsi_conn;
+
+		if (conn->closed || !conn->session || conn->session->target != target)
+			continue;
+		if (enabled)
+			pulse_init(tcp);
+		else
+			pulse_close(tcp);
+	}
 }
 
 static void pulse_after_read(struct iscsi_tcp_connection *tcp)

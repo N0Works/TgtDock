@@ -2,7 +2,7 @@
 +++ b/usr/iscsi/iscsi_tcp.c
 @@ -0,0 +1,2 @@
 +/* Modified by TgtDock contributors, 2026-12-15 UTC: require an explicit portal. GPL-2.0-only. */
-+/* TgtDock experimental read pulse, 2026-12-17 UTC. GPL-2.0-only. */
++/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
 @@ -59 +61,3 @@
 -	long ttt;
 +	long ttt;
@@ -47,22 +47,23 @@
 +		eprintf("No usable iSCSI portal\n");
 +		return -1;
 +	}
-@@ -495,2 +500,3 @@
+@@ -495,2 +500,4 @@
  		tcp_conn->nop_tick = target->nop_interval;
-+		pulse_init(tcp_conn);
++		if (target->read_pulse)
++			pulse_init(tcp_conn);
  		break;
-@@ -506 +512,5 @@
+@@ -506 +513,5 @@
 -	return read(tcp_conn->fd, buf, nbytes);
 +	ssize_t n = read(tcp_conn->fd, buf, nbytes);
 +
 +	if (n > 0)
 +		tcp_conn->pulse_pending = 0;
 +	return n;
-@@ -524,2 +534,3 @@
+@@ -524,2 +535,3 @@
  	setsockopt(tcp_conn->fd, SOL_TCP, TCP_CORK, &opt, sizeof(opt));
 +	pulse_after_read(tcp_conn);
  }
-@@ -531,2 +542,3 @@
+@@ -531,2 +543,3 @@
  	tgt_event_del(tcp_conn->fd);
 +	pulse_close(tcp_conn);
  	conn->state = STATE_CLOSE;
@@ -83,6 +84,13 @@
 +				goto fail;
 +			}
  			ret = session_create(conn);
+--- a/usr/iscsi/iscsid.h
++++ b/usr/iscsi/iscsid.h
+@@ -277,0 +278,2 @@
++	/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
++	int read_pulse;
+@@ -334,0 +337 @@
++extern void iscsi_set_read_pulse(struct iscsi_target *target, int enabled);
 --- a/usr/iscsi/target.c
 +++ b/usr/iscsi/target.c
 @@ -0,0 +1 @@
@@ -90,6 +98,19 @@
 @@ -349 +349 @@
 -		if (ip_acl(target->tid, conn) && iqn_acl(target->tid, conn))
 +		if (ip_acl(target->tid, conn) || iqn_acl(target->tid, conn))
+@@ -471,0 +473,3 @@
++	/* TgtDock per-target read pulse, 2026-12-17 UTC. GPL-2.0-only. */
++	target->read_pulse = getenv("TGTDOCK_READ_PULSE") &&
++		!strcmp(getenv("TGTDOCK_READ_PULSE"), "1");
+@@ -583 +587,6 @@
++		} else if (!strcmp(name, "read_pulse")) {
++			if (strcmp(str, "0") && strcmp(str, "1"))
++				break;
++			iscsi_set_read_pulse(target, str[0] == '1');
++			return TGTADM_SUCCESS;
+ 		} else if (!strncmp(name, "nop_count", 9)) {
+@@ -707,0 +717 @@
++	concat_printf(b, "read_pulse=%d\n", target->read_pulse);
 --- a/usr/tgtadm.c
 +++ b/usr/tgtadm.c
 @@ -0,0 +1 @@

@@ -74,7 +74,9 @@ The image runs as `99:100`. Keep `/config` (database, credentials and certificat
 
 Replace both addresses with **local IPv4 addresses of the Docker host**, not the PC. They can be the same on a trusted LAN. Host networking uses TCP `8326` for HTTPS and `3260` for iSCSI directly. Do not add `-p` or `ports:`. To change ports, set `WEB_PORT` and `ISCSI_PORT` in the container environment (1024–65535).
 
-**Read pulse (experimental, off by default).** If reads occasionally stall, try `-e TGTDOCK_READ_PULSE=1` with Docker Run or set `TGTDOCK_READ_PULSE=1` in the Compose environment. After a 4 ms gap following a read, TGT can send one small iSCSI message without requesting a reply. This adds some traffic and may not help every network. Compare on a disposable disk first. Remove the variable or set it to `0` to turn it off. Disconnect all clients before recreating the container to change this setting. [Test results and limits](docs/validation.md#read-pulse)
+**Read pulse (experimental, off by default).** If reads occasionally stall, open the disk in the dashboard and choose **Use server default**, **On** or **Off** under **Read pulse**. The change applies to that disk without reconnecting and survives restarts. After a 4 ms gap following a read, TGT can send one small iSCSI message without requesting a reply. This adds some traffic and may not help every network. [Compare on a disposable disk first.](docs/validation.md#read-pulse)
+
+New and existing disks follow the server default until overridden. To enable that default, use `-e TGTDOCK_READ_PULSE=1` with Docker Run or set `TGTDOCK_READ_PULSE=1` in the Compose environment. Any other value or no variable means off. Disconnect clients before recreating the container to change the default. Explicit disk settings still take precedence.
 
 In the same Bash session, enter a random setup code of at least 16 characters from a password manager. Keep it for step 3. Docker administrators can read container environment variables. Do not save the code in the repository or `.env`.
 

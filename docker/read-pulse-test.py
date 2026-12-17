@@ -70,23 +70,26 @@ def command(sock, sn, status, read):
         return status + 1
 
 
-def exercise(enabled):
+def exercise(enabled, adm):
     with socket.create_connection(('127.0.0.1', 3260), timeout=2) as sock:
         status = login(sock)
         # Consume power-on unit attention; neither login nor TUR should pulse.
         status = command(sock, 1, status, False)
         assert not select.select([sock], [], [], .04)[0]
-        status = command(sock, 2, status, True)
-        if enabled:
-            h, data = receive(sock)
-            assert h[:2] == b'\x20\x80' and not data
-            assert h[16:24] == b'\xff' * 8
-            stat, exp, maximum = struct.unpack_from('!III', h, 24)
-            assert (stat, exp) == (status, 3) and maximum >= exp
-        assert not select.select([sock], [], [], .08)[0], 'unexpected or repeated pulse'
-        status = command(sock, 3, status, False)
+        for sn, expected in enumerate((enabled, not enabled, enabled, True), 2):
+            if sn > 2:
+                adm('-m', 'target', '-o', 'update', '-t', '1', '-n', 'read_pulse', '-v', str(int(expected)))
+            status = command(sock, sn, status, True)
+            if expected:
+                h, data = receive(sock)
+                assert h[:2] == b'\x20\x80' and not data
+                assert h[16:24] == b'\xff' * 8
+                stat, exp, maximum = struct.unpack_from('!III', h, 24)
+                assert (stat, exp) == (status, sn + 1) and maximum >= exp
+            assert not select.select([sock], [], [], .08)[0], 'unexpected or repeated pulse'
+        status = command(sock, 6, status, False)
         assert not select.select([sock], [], [], .04)[0]
-        command(sock, 4, status, True)  # close with a pending timer
+        command(sock, 7, status, True)  # close with a pending timer
 
 
 def run(setting):
@@ -112,7 +115,7 @@ def run(setting):
                 adm('-m', 'logicalunit', '-o', 'new', '-t', '1', '-l', '1', '-b', str(image))
                 for flag, value in (('-Q', client), ('-I', '127.0.0.1')):
                     adm('-m', 'target', '-o', 'bind', '-t', '1', flag, value)
-                exercise(setting == '1')
+                exercise(setting == '1', adm)
                 time.sleep(.05)
                 assert daemon.poll() is None and image.read_bytes() == pattern * 16
                 adm('-m', 'target', '-o', 'delete', '-t', '1')

@@ -15,8 +15,29 @@ use std::{
     path::PathBuf,
 };
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadPulse {
+    #[default]
+    Inherit,
+    On,
+    Off,
+}
+
+impl ReadPulse {
+    pub fn enabled(self) -> bool {
+        match self {
+            Self::Inherit => std::env::var("TGTDOCK_READ_PULSE").as_deref() == Ok("1"),
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Disk {
+    #[serde(default)]
+    pub read_pulse: ReadPulse,
     pub id: i64,
     pub(crate) name: String,
     pub(crate) location: String,
@@ -52,6 +73,9 @@ impl Disk {
     }
     fn save(&mut self, db: &Connection, phase: &str) -> Result<()> {
         self.phase = phase.into();
+        self.persist(db)
+    }
+    fn persist(&self, db: &Connection) -> Result<()> {
         ensure!(
             db.execute(
                 "UPDATE disks SET data=? WHERE id=?",
@@ -78,6 +102,11 @@ pub enum Action {
         secret: String,
         #[serde(default)]
         overcommit: bool,
+    },
+    #[serde(rename = "read_pulse")]
+    ReadPulse {
+        id: i64,
+        mode: ReadPulse,
     },
     Publish {
         id: i64,
@@ -332,10 +361,10 @@ impl Store {
                     _ => "review",
                 }
             };
-            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected}));
+            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"read_pulse":d.read_pulse}));
         }
         Ok(
-            json!({"portal":self.portal,"ready":live.is_some(),"locations":self.locations,"disks":rows}),
+            json!({"portal":self.portal,"read_pulse_default":ReadPulse::Inherit.enabled(),"ready":live.is_some(),"locations":self.locations,"disks":rows}),
         )
     }
     pub fn change(&mut self, action: Action) -> Result<()> {
@@ -345,6 +374,7 @@ impl Store {
         let id = match &action {
             Action::Create { .. } => return self.create(action),
             Action::Publish { id }
+            | Action::ReadPulse { id, .. }
             | Action::Unpublish { id }
             | Action::Delete { id, .. }
             | Action::Grow { id, .. } => *id,
@@ -354,6 +384,31 @@ impl Store {
             .into_iter()
             .find(|d| d.id == id)
             .context("Unknown disk")?;
+        if let Action::ReadPulse { mode, .. } = action {
+            self.pieces(&d)?;
+            let live = engine::show()?;
+            let published = match (d.phase.as_str(), engine::report(&live, &d)?) {
+                ("offline", None) => false,
+                ("published", Some(block)) => {
+                    engine::verify(block, &d)?;
+                    true
+                }
+                _ => anyhow::bail!("Review incomplete disk operation"),
+            };
+            let previous = d.read_pulse;
+            d.read_pulse = mode;
+            let tx = self.db.transaction()?;
+            d.persist(&tx)?;
+            if !published {
+                return Ok(tx.commit()?);
+            }
+            // A CLI timeout may follow a successful update. Restore the old policy on either failure.
+            let result = engine::set_read_pulse(id, mode.enabled()).and_then(|()| Ok(tx.commit()?));
+            if result.is_err() {
+                engine::set_read_pulse(id, previous.enabled())?;
+            }
+            return result;
+        }
         if let Action::Grow {
             gib, overcommit, ..
         } = action
@@ -479,6 +534,7 @@ impl Store {
         )
         .context("Cannot reserve disk name")?;
         let mut d = Disk {
+            read_pulse: ReadPulse::Inherit,
             id: tx.last_insert_rowid(),
             name,
             location,
@@ -513,6 +569,20 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_disks_inherit_and_invalid_pulse_modes_are_rejected() {
+        let disk: Disk = serde_json::from_value(json!({
+            "id":1,"name":"Games","location":"default","key":"a","inode":1,"gib":1,
+            "client":"iqn.test","ip":"127.0.0.1","phase":"offline"
+        }))
+        .unwrap();
+        assert!(matches!(disk.read_pulse, ReadPulse::Inherit));
+        for mode in [json!(true), json!(null), json!("auto"), json!(1)] {
+            let req = json!({"action":"read_pulse","id":1,"mode":mode});
+            assert!(serde_json::from_value::<Action>(req).is_err());
+        }
+    }
+
     #[test]
     fn capacity_guards() {
         assert!(size(1, 2, GIB, true).is_err());

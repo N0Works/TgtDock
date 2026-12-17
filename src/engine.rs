@@ -180,6 +180,25 @@ pub fn verify(block: &str, d: &Disk) -> Result<()> {
     Ok(())
 }
 
+pub fn set_read_pulse(id: i64, enabled: bool) -> Result<()> {
+    adm(
+        &[
+            "-m",
+            "target",
+            "-o",
+            "update",
+            "-t",
+            &id.to_string(),
+            "-n",
+            "read_pulse",
+            "-v",
+            if enabled { "1" } else { "0" },
+        ],
+        None,
+    )?;
+    Ok(())
+}
+
 pub fn grow(id: i64, operation: char, token: &str) -> Result<()> {
     adm(
         &[
@@ -279,6 +298,7 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool) -> Result<()> {
         &["-m", "target", "-o", "new", "-t", &tid, "-T", &d.iqn()],
         None,
     )?;
+    set_read_pulse(d.id, d.read_pulse.enabled())?;
     adm(
         &[
             "-m",

@@ -11,7 +11,7 @@ TgtDock contributors license [the patch](docker/tgt.patch) and the headers inclu
 - 2026-12-13 UTC: combined address and initiator ACL checks, single-session admission and CHAP input via stdin.
 - 2026-12-14 UTC: [change tracking](docker/td_dirty.h), [maintenance handoff](docker/td_gate.h), [split storage](docker/td_parts.h), live capacity updates and management reporting.
 - 2026-12-15 UTC: require an explicit iSCSI portal and fail TCP initialization instead of opening wildcard listeners when portal setup fails.
-- 2026-12-17 UTC: optional [one-shot read pulse](docker/td_read_pulse.h) on the TCP transport, separate from connection health checks.
+- 2026-12-17 UTC: optional [one-shot read pulse](docker/td_read_pulse.h) on the TCP transport, including per-target configuration and live changes through `tgtadm`, separate from connection health checks.
 
 The runtime image includes `/usr/share/doc/tgtdock/` with these notices, licenses, the [Dockerfile](Dockerfile), the patch and headers under `docker/`, and `tgt.tar.gz` (unmodified upstream archive, SHA-256 `f84ad111ea6f20f36311469b42c4afd913f02fdd842ea2d7f5f1ff31d9da15be`). To rebuild TGT offline from those source files with the build tools from the `tgt-build` stage installed, start in a writable copy of that directory:
 

@@ -35,6 +35,7 @@ api('scan',401)
 api('images',401)
 api('cleanup',401,id='unknown',action='quarantine')
 api('dashboard',401)
+change('read_pulse',401,id=1,mode='on')
 api('optimize',401,apply=True)
 api('schedule',401,daily='19:00')
 api('canceloptimization',401)
@@ -151,7 +152,22 @@ held, = [r for r in inspect_images()['rows'] if r['quarantined']]
 api('cleanup',id=held['id'],action='purge',confirm=copy.name)
 assert not list(image.parent.glob('.tdq-*')) and image.exists() and different.exists()
 different.unlink()
+def check_pulse(mode, enabled):
+    view = api('dashboard')
+    assert view['disks'][0]['read_pulse'] == mode
+    assert view['read_pulse_default'] == (os.getenv('TGTDOCK_READ_PULSE') == '1')
+    if enabled is not None:
+        params = subprocess.check_output(['tgtadm', '-m', 'target', '-o', 'show', '-t', '1'],
+                                         env=dict(os.environ, TGT_IPC_SOCKET='/tmp/tgtdock/control'), timeout=5)
+        for line in (b'nop_interval=10', b'nop_count=3', b'read_pulse=%d' % enabled):
+            assert line in params.splitlines(), line
+
+
+check_pulse('inherit', None)
+change('read_pulse',409,id=999,mode='on')
+change('read_pulse',id=1,mode='off')
 change('publish',id=1)
+check_pulse('off', False)
 assert not inspect_images()['rows']
 print('PASS: duplicate content, orphan protection, quarantine restart, restore, collision and purge')
 row = api('dashboard')['disks'][0]
@@ -184,7 +200,10 @@ with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DE
     try:
         wait_state('connected')
         change('unpublish',409,id=1)
-        assert api('dashboard')['disks'][0]['connected']
+        for mode, enabled in [('on', True), ('off', False), ('inherit', os.getenv('TGTDOCK_READ_PULSE') == '1'), ('on', True)]:
+            change('read_pulse',id=1,mode=mode)
+            check_pulse(mode, enabled)
+            assert api('dashboard')['disks'][0]['connected'] and pc.poll() is None
     finally:
         pc.communicate(b'quit\n', timeout=8)
     assert pc.returncode == 0
@@ -223,6 +242,10 @@ api('dashboard',401)
 api('login',password=password)
 restored = api('dashboard')['disks'][0]
 assert restored['target'] == row['target'] and restored['state'] == 'published'
+check_pulse('on', True)
+change('read_pulse',id=1,mode='inherit')
+check_pulse('inherit', os.getenv('TGTDOCK_READ_PULSE') == '1')
+print('PASS: offline, live and restored read pulse, including server default and liveness settings')
 io('read -P 0x5a 0 1M', 'discard 0 1M', 'flush', 'read -P 0 0 1M', 'read -P 0x6b 2M 1M')
 assert image.stat().st_blocks < written
 

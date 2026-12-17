@@ -22,6 +22,7 @@ type Disk = {
   state: string;
   phase: string;
   connected: boolean;
+  read_pulse: "inherit" | "on" | "off";
   size: number;
   allocated: number | null;
   ip: string;
@@ -47,6 +48,7 @@ type Data = {
   optimization: Optimization;
   ready: boolean;
   setup_code_present: boolean;
+  read_pulse_default: boolean;
   portal: string;
   locations: Location[];
   disks: Disk[];
@@ -512,6 +514,18 @@ function Details({
           {t.reviewHint(label(t.phases, disk.phase, disk.phase))}
         </p>
       )}
+      {(offline || waiting || disk.state === "connected") && (
+        <label>
+          {t.readPulse}
+          <select value={disk.read_pulse} onChange={(e) =>
+            save({ action: "read_pulse", id: disk.id, mode: e.target.value })
+          }>
+            <option value="inherit">{t.pulseDefault(data.read_pulse_default)}</option>
+            <option value="on">{t.pulseOn}</option>
+            <option value="off">{t.pulseOff}</option>
+          </select>
+        </label>
+      )}
       {offline && !action && (
         <>
           <p>{t.publishHint}</p>
@@ -909,6 +923,7 @@ function Dashboard() {
     try {
       await api("change", { request });
       const fresh = await reload();
+      if (request.action === "read_pulse") return;
       const next = request.action === "create"
         ? fresh?.disks.find((d) => d.name === request.name)
         : request.action === "publish" && fresh?.disks.find((d) => d.id === request.id);
