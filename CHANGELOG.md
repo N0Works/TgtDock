@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an opt-in iSCSI [read pulse](docs/validation.md#read-pulse) for intermittent read stalls. It is off unless `TGTDOCK_READ_PULSE=1`; the normal connection timeout is unchanged.
+
 ## v0.1.0-beta.1 — 2026-12-16
 
 This preview is for disposable test data only. It is not a stable release.

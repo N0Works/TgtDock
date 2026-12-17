@@ -7,6 +7,7 @@ RUN curl -fsSL https://codeload.github.com/fujita/tgt/tar.gz/f2b6215a74280b5bd97
     echo 'f84ad111ea6f20f36311469b42c4afd913f02fdd842ea2d7f5f1ff31d9da15be  tgt.tar.gz' | sha256sum -c - && \
     tar xzf tgt.tar.gz --strip-components=1
 COPY docker/tgt.patch .
+COPY docker/td_read_pulse.h usr/iscsi/
 COPY docker/td_dirty.h docker/td_parts.h docker/td_gate.h usr/
 RUN patch --fuzz=0 -p1 < tgt.patch && make -C usr -j4 tgtd tgtadm
 
@@ -42,7 +43,7 @@ FROM api AS api-test
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3 libiscsi-bin qemu-utils qemu-block-extra
 RUN install -d -o 99 -g 100 /config /disks /disks/extra
-COPY docker/test_support.py docker/mount-test.py /
+COPY docker/test_support.py docker/mount-test.py docker/read-pulse-test.py /
 COPY docker/api-test.py /test.py
 USER 99:100
 ENTRYPOINT ["python3", "-u", "/test.py"]
@@ -81,5 +82,5 @@ COPY --from=web-build /web/dist /app/web
 COPY --from=tgt-build /tgt/tgt.tar.gz /usr/share/doc/tgtdock/
 COPY LICENSE THIRD_PARTY_NOTICES.md Dockerfile /usr/share/doc/tgtdock/
 COPY LICENSES/ /usr/share/doc/tgtdock/LICENSES/
-COPY docker/tgt.patch docker/td_dirty.h docker/td_gate.h docker/td_parts.h docker/collect-rust.py /usr/share/doc/tgtdock/docker/
+COPY docker/tgt.patch docker/td_*.h docker/collect-rust.py /usr/share/doc/tgtdock/docker/
 EXPOSE 8326 3260

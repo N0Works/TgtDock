@@ -51,6 +51,8 @@ jobs:
           assert template.findtext('Registry') == 'https://hub.docker.com/r/ahhgo326/tgtdock'
           assert template.findtext('Network') == 'host'
           assert template.findtext('Privileged') == 'false'
+          pulse = template.find("Config[@Target='TGTDOCK_READ_PULSE']")
+          assert pulse.get('Default') == pulse.text == '0'
           assert '--cap-drop=ALL' in template.findtext('ExtraParams').split()
           code = template.find("Config[@Target='SETUP_CODE']")
           assert code.get('Mask') == 'true' and not code.get('Default') and not code.text
@@ -79,6 +81,8 @@ jobs:
           docker build --target engine-test -t tgtdock:engine-test .
           docker run --rm --network=none --cap-drop=ALL tgtdock:engine-test
           docker build --target api-test -t tgtdock:api-test .
+          docker run --rm --network=none --cap-drop=ALL --entrypoint python3 \
+            tgtdock:api-test /read-pulse-test.py
           docker run --rm --network=none --cap-drop=ALL \
             --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=96m tgtdock:api-test
       - name: Build the runtime without publishing it

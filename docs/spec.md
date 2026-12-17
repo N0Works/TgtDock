@@ -70,6 +70,12 @@ Start TgtDock’s private `tgtd` with `nop_interval=10,nop_count=3` for both new
 
 Keep the single-writer guard until TGT releases the session. A new login must not evict the existing writer. Do not change host TCP settings, infer liveness from a dashboard poll or force logout from the management service.
 
+### Read pulse (experimental, default off)
+
+Only the exact container environment value `TGTDOCK_READ_PULSE=1` enables the optional TCP behavior for normal sessions. After a successful READ(6/10/12/16) final Data-In carrying status, arm a per-connection monotonic one-shot timer for 4 ms. Received bytes cancel the pending hint; a later qualifying read replaces the deadline. Skip it if the connection is closing, has other work, has a partial or waiting request, or is waiting for a liveness reply. Never queue periodic traffic from an idle session. Timer failure disables the hint, not storage access.
+
+On expiry use TGT's existing transmit queue for an empty unsolicited NOP-In with both tags set to `0xffffffff`. It requests no NOP-Out, does not advance StatSN and does not change the normal probe token, interval or missed-reply budget ([RFC 7143 §11.19](https://www.rfc-editor.org/rfc/rfc7143#section-11.19)). Release the timer on connection close. No ICMP, system-wide TCP changes, extra capabilities, disk format or write policy changes. The deadline is not a latency guarantee. See [validation and limitations](validation.md#read-pulse).
+
 ### Split images (preview)
 
 - The create action defaults to single RAW. To opt in, pass `part_gib` (1, 4, 16 or 64) and a unique ordered `locations` list, with `location` equal to its first ID. The UI suggests 4 GiB. Only existing distinct, writable, sparse-capable filesystem mappings with more than 64 MiB free qualify. No host paths from clients. Respect existing capacity and explicit overcommit checks against summed reported space; without overcommit every new part must also fit a location's remaining budget. This is not a reservation or redundancy.

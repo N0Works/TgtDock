@@ -8,6 +8,7 @@ services:
     environment:
       WEB_IP: "${WEB_IP:?Set the management IPv4 address}"
       ISCSI_IP: "${ISCSI_IP:?Set the storage IPv4 address}"
+      TGTDOCK_READ_PULSE: "${TGTDOCK_READ_PULSE:-0}"
       SETUP_CODE:
     volumes:
       - type: bind

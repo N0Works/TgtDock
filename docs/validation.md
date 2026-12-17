@@ -457,6 +457,18 @@ docker run --rm --network=none --cap-drop=ALL tgtdock:engine-test
 
 This exercises an isolated loopback portal as UID 99, negative and positive discovery checks, CHAP login, READ CAPACITY on a 1 GiB sparse test file, unpublication, and daemon shutdown. A Docker Desktop Linux run passed. TGT could not lower its OOM score or raise its file limit; these warnings did not prevent the test. This is not a Windows I/O or space-reclaim test.
 
+## Read pulse
+
+Build the `api-test` image as below, then run the [wire test](../docker/read-pulse-test.py) with no network or capabilities. The fixture creates its own temporary RAW image. It tests normal login, a multi-PDU 64 KiB READ(10), exact data, both reserved tags, no status sequence advance, silence after non-read commands, no idle repeats and closing with a pending timer. Also run the API test with `-e TGTDOCK_READ_PULSE=1` to check CHAP, real QEMU I/O, shutdown and silent-client expiry with the feature enabled.
+
+```sh
+docker run --rm --network=none --cap-drop=ALL --entrypoint python3 tgtdock:api-test /read-pulse-test.py
+```
+
+**2026-12-17T02:06:01Z to 2026-12-17T02:11:10Z — one Windows 11 / Unraid trial, not a same-disk crossover.** A separate non-root, capability-free TGT container used the beta.1 base, the candidate TCP patch, host networking on a separate portal, CHAP and both ACLs, a disposable 8 GiB RAW image on the Btrfs SSD pool and a 2.5 GbE client through a Hyper-V switch. No background ping. DiskSpd 2.3 used a 5 GiB deterministic, allocated file, `-b64K -r4K -o1 -t1 -n -W1 -d30 -L -w0 -Su`. Three consecutive windows yielded 135.17, 132.16 and 130.84 MiB/s and 4.231, 4.245 and 4.253 ms P99.9. Maxima were still 41–42 ms. The full file matched its generated contents on readback. A separate `-b1024K -s -o8` run reached 274.59 MiB/s but P99.9 remained 144.677 ms.
+
+Earlier unassisted trials on other images saw intermittent ~200 ms stalls. File placement, caching, timing, port, and workload varied. These observations do not establish the cause, guarantee an improvement, or measure game startup with this patch. For a controlled follow-up, compare off/on/off with the same dedicated disk and conditions, disconnecting cleanly before each change. Include split images, more initiators and networks, CPU and traffic cost, and long sequential reads. Never repurpose a live client volume for this test.
+
 ## Local API test
 
 ```sh
