@@ -559,6 +559,25 @@ All 26 reads ≥16 ms in the flush arms overlapped a flush on the client clock. 
 
 TGT process `read_bytes` increased by 0 / 16 / 32 MiB per 4 KiB run and 0 / 256 / 512 MiB per 64 KiB run. The lone ≥16 ms read took 44.97 ms. This compares Linux file-cache residency, not a working set exceeding RAM, device cache eviction or HDD behavior. Restore host BBR, rewarm the file, verify full SHA-256 and check for new errors (none).
 
+### Game I/O trial 6: small files and packed reads
+
+**Decision: retain the current implementation.** From 2026-12-18T06:47:51Z to 2026-12-18T06:51:01Z compare 2,048 separate files on the lab disk with the same bytes at 256 KiB strides in the existing file and a temporary 512 MiB local NVMe copy. Use the repeating size sequence 4, 16, 32, 64, 128, 256 KiB or read just the first 4 KiB. Shuffle indices with Python seed 3800 + block; use the same order and check every payload hash outside timing. Windows unbuffered QD1, pulse on. Keep the packed handle open; open and close each separate file per access. Sum timed calls including seeks and, for separate files, open and close. These are not frame or wall-clock load times.
+
+**First access:** the first 4 KiB separate-file pass took 10,496.90 ms including 819.63 ms in `ReadFile`. Ten accesses reached 16 ms and the maximum was 142.84 ms; no individual `ReadFile` exceeded 2.52 ms. The target completed 4,986 reads versus 2,048 on subsequent separate-file passes. BBR happened to run first. No equivalent fresh Reno pass was measured. File metadata, client scheduling and other first-access costs were not isolated.
+
+Separate block 1 from the repeated comparison for all arms. Median summed time in ms for blocks 2–4, 2,048 accesses per run:
+
+| Read size | Local packed | BBR packed | BBR separate | Reno packed | Reno separate |
+|:---|---:|---:|---:|---:|---:|
+| 4 KiB | 119.35 | 322.59 | 477.02 | 318.77 | 485.60 |
+| Mixed | 216.16 | 1023.62 | 1218.11 | 1038.26 | 1227.35 |
+
+Only setup and removal used a writable lab disk. The timed passes ran read-only. Remove only the created fixtures, verify the original 5 GiB SHA-256 and restore Windows read-only, host BBR and pulse on. No new target errors.
+
+### Game I/O conclusions
+
+On this Windows/Unraid SSD fixture, recommend the existing 1 ms pulse with either BBR or Reno. There is no consistent TCP winner. Keep the product defaults and flush semantics unchanged. Prioritize tracing reads that overlap flushes and the time outside `ReadFile` on first file access. The next discriminating check is to correlate game frame times with file open, read and flush intervals on the same client clock and compare the same scene on local storage. These synthetic tests do not establish the cause of an in-game freeze, validate HDDs or simulate a working set larger than RAM.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
