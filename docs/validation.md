@@ -486,6 +486,23 @@ One synchronous, unbuffered Windows reader, QD1, random 4 KiB-aligned offsets. E
 
 At 64 KiB every off run had 225–263 reads ≥40 ms versus 0–2 with pulse. At 4 KiB the events were sparse and CPU per MiB increased about 5%. Container CPU sampling includes warm-up and sampling overhead. TCP retransmitted bytes also differed (off/on: 145,656/3,984 at 4 KiB and 48,384/816 at 64 KiB). These client timings neither isolate the internal cause nor measure game frames. Long stalls remain possible.
 
+### Game I/O trial 1 follow-up: BBR and Reno
+
+**Decision: keep pulse on for both algorithms in subsequent trials.** Do not select one algorithm for all workloads. Same fixture, reader and timing as game I/O trial 1, 2026-12-18T04:24:59Z to 2026-12-18T04:59:39Z. A/B = host BBR off/on, C/D = Reno off/on. Verify the actual socket algorithm with `ss` and the target settings before and after each run. Use orders ABDC, BCAD, CDBA, DACB for 4 KiB and rotate that list by two blocks for 64 KiB. Alternate which size starts. Use seed 900 + block (1–4) for all four arms. Restore host BBR and pulse on; no new target errors.
+
+| KiB | TCP | Pulse | Reads | MiB/s | p99.9 / max ms | ≥8 / ≥40 / ≥100 ms |
+|---:|:---|:---|---:|---:|:---|:---|
+| 4 | BBR | off | 954,769 | 19.39 | 9.80 / 199.12 | 1366 / 7 / 2 |
+| 4 | BBR | on | 1,060,143 | 20.65 | 5.88 / 47.63 | 541 / 2 / 0 |
+| 4 | Reno | off | 906,058 | 18.33 | 5.89 / 41.74 | 250 / 1 / 0 |
+| 4 | Reno | on | 1,127,706 | 18.94 | 3.11 / 57.35 | 94 / 3 / 0 |
+| 64 | BBR | off | 275,553 | 75.52 | 92.06 / 214.66 | 1540 / 378 / 257 |
+| 64 | BBR | on | 424,971 | 116.49 | 6.09 / 52.82 | 119 / 1 / 0 |
+| 64 | Reno | off | 230,925 | 63.28 | 201.28 / 217.94 | 1018 / 687 / 473 |
+| 64 | Reno | on | 454,730 | 124.65 | 7.48 / 75.62 | 422 / 2 / 0 |
+
+A terminal timeout after block 2's 4 KiB A run left all 106,024 latency samples and both server receipts but no precise elapsed time. Include it in latency and counts; exclude that block for all four 4 KiB throughput values. There was a break before D. At 64 KiB pulse reduced stalls on both algorithms. With pulse, BBR had fewer ≥8 ms reads per request at 64 KiB but Reno had fewer at 4 KiB. Rare ≥40 ms events at 4 KiB do not establish a winner.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
