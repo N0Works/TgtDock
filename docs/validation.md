@@ -516,6 +516,19 @@ A terminal timeout after block 2's 4 KiB A run left all 106,024 latency samples 
 
 One first read reached 8 ms and none reached 16 ms. The pooled distribution weights short gaps more heavily. Only 24 pairs per row used a 10 s gap. A pause in the reader does not guarantee an idle network or cold backing storage.
 
+### Game I/O trial 3: bursts
+
+**Decision: no server change.** From 2026-12-18T05:46:33Z to 2026-12-18T05:59:46Z use the trial 2 fixture, settings and block order. For each size and TCP mode, compare eight random reads issued serially by one Windows thread with the same offsets issued by eight threads on separate unbuffered handles. Use Python seed 2100 + block, eight warm-up pairs then 400 measured pairs per block. Alternate which arm goes first, wait 50 ms before each release and time release to last completion separately from individual `ReadFile` calls. Each row covers 1,600 batches per arm. Pulse on, host BBR restored, first-block hashes stable and no new target errors.
+
+| KiB | TCP | Batch p50 ms, serial / concurrent | Batch p99 ms | Individual p99 ms | Batches ≥16 ms |
+|---:|:---|:---|:---|:---|:---|
+| 4 | BBR | 3.06 / 1.70 | 7.92 / 4.43 | 1.21 / 2.40 | 1 / 2 |
+| 4 | Reno | 3.11 / 1.78 | 9.02 / 6.63 | 1.36 / 2.49 | 2 / 4 |
+| 64 | BBR | 6.27 / 3.39 | 23.76 / 25.34 | 1.61 / 3.90 | 25 / 29 |
+| 64 | Reno | 6.07 / 3.39 | 10.10 / 9.10 | 1.59 / 4.35 | 1 / 7 |
+
+Concurrency reduced median batch time but raised individual read p99. All 54 BBR 64 KiB batches ≥16 ms occurred in the last block. In the 129.94 ms batch the slowest `ReadFile` took only 3.58 ms. Batch time includes client scheduling and dispatch; do not attribute the full delay to storage or infer a general TCP winner.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
