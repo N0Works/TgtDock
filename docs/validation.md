@@ -471,6 +471,21 @@ docker run --rm --network=none --cap-drop=ALL --entrypoint python3 tgtdock:api-t
 
 Earlier unassisted trials on other images saw intermittent ~200 ms stalls. File placement, caching, timing, port, and workload varied. These observations do not establish the cause, guarantee an improvement, or measure game startup with this patch. For a controlled follow-up, compare off/on/off with the same dedicated disk, connection and conditions using the per-disk control. Disconnect cleanly if changing the container environment instead. Include split images, more initiators and networks, CPU and traffic cost, and long sequential reads. Never repurpose a live client volume for this test.
 
+### Game I/O trial 1: intermittent read stalls
+
+**Decision: recommend the existing 1 ms read pulse on this fixture.** No change to the product default or any production disk. From 2026-12-18T03:31:03Z to 2026-12-18T04:03:46Z, use the isolated Windows/Unraid session on port 3261, 8 GiB single RAW, Windows read-only, BBR and the same allocated 5 GiB file. On the same connected lab target switch only `read_pulse` (A off, B on). Restore on after each A and verify at the end.
+
+One synchronous, unbuffered Windows reader, QD1, random 4 KiB-aligned offsets. Each run warms for 1 s, then times `ReadFile` for 57 s. For blocks 1 and 3 run 4 KiB ABBA then 64 KiB BAAB; for blocks 2 and 4 run 64 KiB ABBA then 4 KiB BAAB. Reset Python's `random.Random` for each measured run to 431 + 10 × block + zero-based pair within the four runs. Pool requests by size and mode, not averages of percentiles. Check read lengths and first-block hashes; no new target errors or writes observed.
+
+| KiB | Pulse | Reads | MiB/s | p50 / p99 / p99.9 / max ms | ≥40 ms (per 100k) | ≥100 ms | CPU ms/MiB |
+|---:|:---|---:|---:|:---|---:|---:|---:|
+| 4 | off | 2,267,640 | 19.43 | 0.166 / 0.510 / 2.137 / 201.848 | 12 (0.529) | 5 | 9.32 |
+| 4 | on | 2,363,939 | 20.25 | 0.163 / 0.437 / 1.673 / 130.853 | 3 (0.127) | 1 | 9.77 |
+| 64 | off | 354,684 | 48.57 | 0.419 / 1.875 / 201.472 / 1480.485 | 1,940 (546.966) | 1,256 | 1.52 |
+| 64 | on | 1,021,789 | 140.05 | 0.413 / 1.177 / 1.993 / 304.006 | 4 (0.391) | 2 | 1.29 |
+
+At 64 KiB every off run had 225–263 reads ≥40 ms versus 0–2 with pulse. At 4 KiB the events were sparse and CPU per MiB increased about 5%. Container CPU sampling includes warm-up and sampling overhead. TCP retransmitted bytes also differed (off/on: 145,656/3,984 at 4 KiB and 48,384/816 at 64 KiB). These client timings neither isolate the internal cause nor measure game frames. Long stalls remain possible.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
