@@ -529,6 +529,23 @@ One first read reached 8 ms and none reached 16 ms. The pooled distribution weig
 
 Concurrency reduced median batch time but raised individual read p99. All 54 BBR 64 KiB batches ≥16 ms occurred in the last block. In the 129.94 ms batch the slowest `ReadFile` took only 3.58 ms. Batch time includes client scheduling and dispatch; do not attribute the full delay to storage or infer a general TCP winner.
 
+### Game I/O trial 4: concurrent writes and flushes
+
+**Decision: investigate flush overlap, preserve durability.** From 2026-12-18T06:04:24Z to 2026-12-18T06:11:50Z use the same disposable NTFS fixture, pulse on. Only for this trial, enable Windows writes during each of four blocks. Preallocate a new 64 MiB delete-on-close scratch file by writing its entire length. Never write the read fixture. Verify its full SHA-256 before and after each block, scratch removal, Windows read-only restoration, host BBR restoration and no new target errors.
+
+Per arm and block, issue 6,000 synchronous unbuffered 64 KiB random reads (seed 2500 + block). Submit one unbuffered 64 KiB write to a separate worker every 99, 19 or 9 reads starting at zero. Burst substitutes 1 MiB every 99 reads. Flush adds `FlushFileBuffers` to every 1% write. Rotate workload order, reverse between algorithms and start with BBR, Reno, Reno, BBR respectively. Ratios count application requests, not bytes; some background writes occurred even without an application writer.
+
+| Workload | Read p99.9 ms, BBR / Reno | Reads ≥16 ms, BBR / Reno | Max read ms, BBR / Reno |
+|:---|:---|:---|:---|
+| No writer | 2.82 / 2.23 | 0 / 1 | 8.68 / 24.07 |
+| 1% | 3.11 / 2.67 | 1 / 1 | 175.44 / 21.75 |
+| 5% | 3.04 / 2.33 | 7 / 2 | 140.78 / 200.47 |
+| 10% | 4.42 / 2.89 | 5 / 3 | 202.42 / 202.26 |
+| Burst | 5.03 / 4.04 | 14 / 3 | 201.93 / 65.75 |
+| 1% + flush | 4.73 / 7.96 | 15 / 11 | 204.82 / 209.75 |
+
+All 26 reads ≥16 ms in the flush arms overlapped a flush on the client clock. Across 244 flushes per algorithm, flush p99 was 101.82 / 80.90 ms and maximum 1584.87 / 1575.23 ms. This does not separate Windows scheduling, target ordering and backing storage costs or prove a game freeze. Do not bypass flushes.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
