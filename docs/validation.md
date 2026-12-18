@@ -503,6 +503,19 @@ At 64 KiB every off run had 225–263 reads ≥40 ms versus 0–2 with pulse. At
 
 A terminal timeout after block 2's 4 KiB A run left all 106,024 latency samples and both server receipts but no precise elapsed time. Include it in latency and counts; exclude that block for all four 4 KiB throughput values. There was a break before D. At 64 KiB pulse reduced stalls on both algorithms. With pulse, BBR had fewer ≥8 ms reads per request at 64 KiB but Reno had fewer at 4 KiB. Rare ≥40 ms events at 4 KiB do not establish a winner.
 
+### Game I/O trial 2: first read after idle
+
+**Decision: no additional idle optimization.** Same read-only session, pulse on, 2026-12-18T05:07:56Z to 2026-12-18T05:42:58Z. For each size and algorithm, run four blocks with 128 warm-up reads each. Shuffle 100 × 10 ms, 50 × 100 ms, 20 × 1 s, 8 × 5 s and 6 × 10 s sleeps per block. Use identical random sequences across algorithms (Python seed 1900 + block); alternate size and algorithm order. Read twice before and twice after each sleep at independent random offsets, QD1. Compare the last pre-sleep read with the first after, excluding sleep and scheduling delay. Each row has 736 pairs. Check socket mode, read lengths and first-block hashes. No new target errors; restored host BBR and pulse on.
+
+| KiB | TCP | Before p50 ms | First p50 / p99 / max ms | Median paired change ms | Next p50 ms |
+|---:|:---|---:|:---|---:|---:|
+| 4 | BBR | 0.3036 | 0.6555 / 1.6397 / 3.6350 | +0.3285 | 0.3705 |
+| 4 | Reno | 0.3051 | 0.6668 / 1.8278 / 3.8576 | +0.3386 | 0.3747 |
+| 64 | BBR | 0.6402 | 1.0429 / 2.3045 / 6.6594 | +0.3812 | 0.6831 |
+| 64 | Reno | 0.6380 | 1.0599 / 2.5265 / 11.9280 | +0.3962 | 0.6772 |
+
+One first read reached 8 ms and none reached 16 ms. The pooled distribution weights short gaps more heavily. Only 24 pairs per row used a 10 s gap. A pause in the reader does not guarantee an idle network or cold backing storage.
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
