@@ -546,6 +546,19 @@ Per arm and block, issue 6,000 synchronous unbuffered 64 KiB random reads (seed 
 
 All 26 reads ≥16 ms in the flush arms overlapped a flush on the client clock. Across 244 flushes per algorithm, flush p99 was 101.82 / 80.90 ms and maximum 1584.87 / 1575.23 ms. This does not separate Windows scheduling, target ordering and backing storage costs or prove a game freeze. Do not bypass flushes.
 
+### Game I/O trial 5: page-cache misses
+
+**Decision: no extra cache on this evidence.** Same read-only SSD fixture with pulse on, 2026-12-18T06:17:51Z to 2026-12-18T06:26:30Z. Before each arm request eviction only for the isolated RAW file (`dd iflag=nocache count=0` with that file as input). `fincore` showed zero resident bytes after every eviction. Never drop host caches. For each of four blocks sample 8,192 distinct 512 KiB slots in the 5 GiB file (Python seed 3200 + block), offset 64 KiB into each. Prime all, alternating or no offsets, then time the same random sequence at QD1. Rotate order and reverse between algorithms. Each row covers 32,768 reads per cache condition.
+
+| KiB | TCP | p50 ms, warm / half / cold | p99.9 ms, warm / half / cold | Reads ≥16 ms, warm / half / cold |
+|---:|:---|:---|:---|:---|
+| 4 | BBR | 0.1447 / 0.2611 / 0.3092 | 0.6704 / 1.0723 / 1.2309 | 0 / 0 / 0 |
+| 4 | Reno | 0.1385 / 0.2604 / 0.3122 | 0.8370 / 1.1110 / 1.2239 | 0 / 0 / 0 |
+| 64 | BBR | 0.4285 / 0.7323 / 0.8622 | 1.2643 / 1.8867 / 2.1800 | 0 / 0 / 0 |
+| 64 | Reno | 0.4260 / 0.7322 / 0.8552 | 1.3112 / 1.7714 / 1.9963 | 0 / 1 / 0 |
+
+TGT process `read_bytes` increased by 0 / 16 / 32 MiB per 4 KiB run and 0 / 256 / 512 MiB per 64 KiB run. The lone ≥16 ms read took 44.97 ms. This compares Linux file-cache residency, not a working set exceeding RAM, device cache eviction or HDD behavior. Restore host BBR, rewarm the file, verify full SHA-256 and check for new errors (none).
+
 ## beta.4 trial 1: ACK after a matching probe reply
 
 **2026-12-17T09:06:18Z to 2026-12-17T09:16:46Z, isolated experiment, not a release benchmark.** Windows 11 build 26300, 2.5 GbE via Hyper-V, Unraid kernel 6.18.64, BBR, one CHAP session, one 8 GiB RAW SSD fixture and a 5 GiB allocated file. The trial image used the beta.3 source archive and matching TGT patch and headers. Keep read pulse on (1 ms), the 10 s probe and 3-miss policy fixed. A used the default TCP ACK behavior. Only B requested Linux `TCP_QUICKACK` on receipt of a matching outstanding probe reply. A container-local switch selected the mode without reconnecting. Both arms timestamped the reply and next positive socket read with a monotonic clock; the diagnostic logging and switch are not product changes.
