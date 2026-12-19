@@ -15,7 +15,7 @@
 
 ## Current position
 
-**Decision rounds closed.** The isolated lab on port 3261 runs `6530972` without trial instrumentation: [4 KiB path](../validation.md#beta4-trial-5-immediate-reads), [transmit queue fix](../validation.md#queued-responses-after-nop-out) and [probe ACK](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply). CUBIC was deferred; the [smaller cap](../validation.md#beta4-trial-3-data-in-sizing), [eventfd](../validation.md#beta4-trial-4-tgt-io-completion-notification) and [worker polling](../validation.md#beta4-trial-6-bounded-worker-polling) were rejected. Reconfirm scope before additional work. Stability work moves to [beta.5](beta-5-stability.md).
+**Decision rounds closed.** The isolated lab on port 3261 runs `6530972` without trial instrumentation: [4 KiB path](../validation.md#beta4-trial-5-immediate-reads), [transmit queue fix](../validation.md#queued-responses-after-nop-out) and [probe ACK](../validation.md#beta4-trial-1-ack-after-a-matching-probe-reply). CUBIC was deferred; the [smaller cap](../validation.md#beta4-trial-3-data-in-sizing), [eventfd](../validation.md#beta4-trial-4-tgt-io-completion-notification) and [worker polling](../validation.md#beta4-trial-6-bounded-worker-polling) were rejected. Reconfirm scope before additional work. Stability work moves to [beta.6](beta-6-stability.md).
 
 ## TASK 1. Investigate and mitigate intermittent 41 ms reads
 

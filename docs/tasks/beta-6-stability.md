@@ -1,4 +1,4 @@
-# TgtDock v0.1.0-beta.5 stability TASK checklist
+# TgtDock v0.1.0-beta.6 stability TASK checklist
 
 ## Document maintenance rules
 
@@ -13,12 +13,12 @@
 
 - Check each subtask immediately after implementation and verification. Check each acceptance criterion against evidence. Mark a TASK complete only when all its subtasks and criteria pass. Never count partial or blocked work as complete.
 - Keep the [earlier automated checks](initial-release.md) and tests from every preceding TASK passing. Follow the [contributor checks](../../AGENTS.md) for affected code. Keep the [specification](../spec.md), [validation plan](../validation.md), both READMEs and English/Korean UI in sync with behavior. Resolve conflicts with the spec before expanding implementation.
-- All eight areas A–H belong to beta.5. Numbers indicate implementation order; letters identify the requested areas. Completing this preview does not certify a stable release.
+- All eight areas A–H belong to beta.6. Numbers indicate implementation order; letters identify the requested areas. Completing this preview does not certify a stable release.
 - Keep disk I/O in TGT. Preserve the unprivileged Docker runtime, storage identity checks, ACLs, CHAP, single-writer admission and clean shutdown. Never interpret unknown session state as idle.
 
 ## Current position
 
-**Not started.** Next: TASK 1.1, define the disk error events needed by the remaining checks. Use the verified [beta.4 performance](beta-4-performance.md) baseline when available, not as evidence of beta.5 completion.
+**Not started.** Next: TASK 1.1, define the disk error events needed by the remaining checks. Use the verified [beta.4 performance](beta-4-performance.md) baseline when available, not as evidence of beta.6 completion.
 
 **Scope:** Planning only. Obtain approval before implementation or new server work. Use isolated disposable fixtures for fault injection. Do not disturb operating disks, existing test sessions or host networking. No release, push or deployment is authorized by this checklist.
 
