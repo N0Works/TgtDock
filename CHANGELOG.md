@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.1.0-beta.5 — 2026-12-19
+
+- Choose whether each iSCSI disk [reports itself as an HDD or SSD](docs/validation.md#reported-disk-type) without disconnecting clients. The default is HDD. This setting does not change the backing storage or disk contents.
+- Show how to open iSCSI Initiator and start the Microsoft iSCSI service in the dashboard and Windows setup instructions.
+
 ## v0.1.0-beta.4 — 2026-12-17
 
 - Fix a [stall after a connection check](docs/validation.md#queued-responses-after-nop-out) that could delay a queued iSCSI response until the next probe.
