@@ -76,6 +76,12 @@ Keep the single-writer guard until TGT releases the session. A new login must no
 
 After TGT admits a command, its `rdwr` backend may try one `preadv2(RWF_NOWAIT)` on the already open single RAW file for an in-range, unflagged READ(10) or READ(16) with matching 4096-byte CDB and transport lengths. Only a full read completes synchronously. On any other result, including short reads or unsupported filesystems, submit the entire original request to the ordinary worker and use its result. Never wait for the scan handoff in the event loop. Armed handoffs, split layouts, special open flags, writes and flushes stay on the existing path. Do not allocate a second cache or alter read pulse and ordering rules.
 
+### Reported disk type
+
+Expose `media_type` in each dashboard disk and persist it in the disk JSON. Default to `hdd` for new disks and records missing the field. The disk details selector offers only HDD and SSD. Use authenticated `{"op":"change","request":{"action":"media_type","id":1,"mode":"ssd"}}` with `hdd` or `ssd` only. Apply the same file, phase, identity and rollback checks as read pulse.
+
+For offline disks, save for publication. On publish and restore, set LUN 1 `rotation_rate` before allowing clients. On published or connected disks, update that LUN in place. SCSI INQUIRY VPD page B1 reports 7200 (nominal HDD RPM) or 1 (non-rotating SSD). Do not alter the image, provisioning, session, identity or capacity. A client may cache the previous type until it reconnects; never force logout or promise an immediate OS label change.
+
 ### Read pulse (experimental, default off)
 
 Only the exact container environment value `TGTDOCK_READ_PULSE=1` turns the server default on. Store `read_pulse` as `inherit`, `on` or `off` in each disk's existing JSON record. New disks and legacy records without the field inherit. The dashboard exposes `read_pulse_default` (boolean) and each disk's saved mode. Show the current default in the disk selector. Explicit modes survive changes to the environment.

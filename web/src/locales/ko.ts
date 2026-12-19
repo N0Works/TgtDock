@@ -142,6 +142,8 @@ export const ko: typeof en = {
   expandHint: "다시 연결한 뒤 Windows 디스크 관리에서 볼륨을 확장하세요.",
   liveGrow: "연결을 유지한 채 확장합니다. 새 용량이 보이지 않으면 Windows 디스크 관리에서 ‘동작 → 디스크 다시 검색’을 선택하세요. 용량을 확인한 뒤 볼륨을 확장하세요.",
   expand: "디스크 확장",
+  mediaType: "디스크 유형",
+  mediaReconnect: "서버에는 바로 적용됩니다. PC에 이전 유형이 표시되면 파일 작업을 마친 뒤 iSCSI를 다시 연결하세요.",
   readPulse: "읽기 지연 완화(시험 기능)",
   pulseDefault: (enabled: boolean) => `서버 기본값 따르기(${enabled ? "켜짐" : "꺼짐"})`,
   pulseOn: "켜기",

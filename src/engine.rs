@@ -180,7 +180,10 @@ pub fn verify(block: &str, d: &Disk) -> Result<()> {
     Ok(())
 }
 
-pub fn set_target(id: i64, name: &str, value: &str) -> Result<()> {
+pub fn set_setting(id: i64, name: &str, value: &str) -> Result<()> {
+    if name == "rotation_rate" {
+        return update_lun(id, &format!("rotation_rate={value}"));
+    }
     adm(
         &[
             "-m",
@@ -200,6 +203,10 @@ pub fn set_target(id: i64, name: &str, value: &str) -> Result<()> {
 }
 
 pub fn grow(id: i64, operation: char, token: &str) -> Result<()> {
+    update_lun(id, &format!("td_grow={operation}{token}"))
+}
+
+fn update_lun(id: i64, params: &str) -> Result<()> {
     adm(
         &[
             "-m",
@@ -211,7 +218,7 @@ pub fn grow(id: i64, operation: char, token: &str) -> Result<()> {
             "-l",
             "1",
             "-P",
-            &format!("td_grow={operation}{token}"),
+            params,
         ],
         None,
     )?;
@@ -288,19 +295,20 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Resul
     let path = d.path();
     let user = d.user();
     let params = format!(
-        "scsi_id={},scsi_sn={},thin_provisioning={}",
+        "scsi_id={},scsi_sn={},thin_provisioning={},rotation_rate={}",
         d.serial(),
         d.serial(),
-        u8::from(reclaim)
+        u8::from(reclaim),
+        d.media_type.rotation_rate()
     );
     ensure!(report(&show()?, d)?.is_none(), "Target already present");
     adm(
         &["-m", "target", "-o", "new", "-t", &tid, "-T", &d.iqn()],
         None,
     )?;
-    set_target(d.id, "read_pulse", d.read_pulse.value())?;
+    set_setting(d.id, "read_pulse", d.read_pulse.value())?;
     if congestion != "host" {
-        set_target(d.id, "tcp_congestion", congestion)?;
+        set_setting(d.id, "tcp_congestion", congestion)?;
     }
     adm(
         &[
@@ -317,21 +325,7 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Resul
         ],
         None,
     )?;
-    adm(
-        &[
-            "-m",
-            "logicalunit",
-            "-o",
-            "update",
-            "-t",
-            &tid,
-            "-l",
-            "1",
-            "-P",
-            &params,
-        ],
-        None,
-    )?;
+    update_lun(d.id, &params)?;
     adm(
         &["-m", "account", "-o", "new", "-u", &user, "-p", "-"],
         Some(secret),

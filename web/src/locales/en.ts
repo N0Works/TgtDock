@@ -141,6 +141,8 @@ export const en = {
   expandHint: "After reconnecting, extend the volume in Windows Disk Management.",
   liveGrow: "No disconnect is needed. In Windows Disk Management, choose Action → Rescan Disks if needed. Verify the new size before extending the volume.",
   expand: "Expand disk",
+  mediaType: "Disk type",
+  mediaReconnect: "The server applies changes immediately. If the PC still shows the old type, finish file operations before reconnecting iSCSI.",
   readPulse: "Read pulse (experimental)",
   pulseDefault: (enabled: boolean) => `Use server default (${enabled ? "on" : "off"})`,
   pulseOn: "On",

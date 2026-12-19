@@ -71,6 +71,24 @@ def command(sock, sn, status, read, prefix=b''):
         return status + 1
 
 
+def media_inquiry(adm):
+    # Re-query VPD B1 on one session; a new login would hide stale live responses.
+    with socket.create_connection(('127.0.0.1', 3260), timeout=3) as sock:
+        status = command(sock, 1, login(sock), False)
+        for sn, rate in enumerate((7200, 1, 7200), 2):
+            adm('-m', 'logicalunit', '-o', 'update', '-t', '1', '-l', '1', '-P', f'rotation_rate={rate}')
+            req = bytearray(48)
+            req[:2] = b'\x01\xc1'
+            req[9] = 1
+            struct.pack_into('!IIII', req, 16, sn + 1, 64, sn, status)
+            req[32:38] = bytes([0x12, 1, 0xb1, 0, 64, 0])
+            sock.sendall(req)
+            h, data = receive(sock)
+            assert h[0] == 0x25 and h[1] & 1 and h[3] == 0, h.hex()
+            assert data[1] == 0xb1 and int.from_bytes(data[4:6], 'big') == rate, data.hex()
+            status += 1
+
+
 def mixed_reads():
     # Queue worker and 4 KiB requests together. Match completions by ITT, not issue order.
     with socket.create_connection(('127.0.0.1', 3260), timeout=3) as sock:
@@ -180,6 +198,7 @@ def run(setting, probes=False):
                     exercise(setting == '1', adm)
                     if setting == '0':
                         mixed_reads()
+                        media_inquiry(adm)
                 time.sleep(.05)
                 assert daemon.poll() is None and image.read_bytes() == contents
                 adm('-m', 'target', '-o', 'delete', '-t', '1')

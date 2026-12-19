@@ -457,6 +457,12 @@ docker run --rm --network=none --cap-drop=ALL tgtdock:engine-test
 
 This exercises an isolated loopback portal as UID 99, negative and positive discovery checks, CHAP login, READ CAPACITY on a 1 GiB sparse test file, unpublication, and daemon shutdown. A Docker Desktop Linux run passed. TGT could not lower its OOM score or raise its file limit; these warnings did not prevent the test. This is not a Windows I/O or space-reclaim test.
 
+## Reported disk type
+
+Run the [API test](../docker/api-test.py) and [wire test](../docker/read-pulse-test.py) in the isolated `api-test` image. Check the HDD default, authenticated offline selection, publication, changes with and without a connected client, and restoration after restart. Verify VPD B1 independently of the dashboard. Reissue INQUIRY on the same iSCSI session: the nominal rate must change from 7200 to 1 and back without logout. Keep the existing data, identity and UNMAP checks.
+
+For optional Windows validation use a disposable target. Compare the same serial and capacity before and after changing the type. Record what the OS displays immediately and after a safe logout and login separately. A wire-level pass does not establish Windows Task Manager behavior.
+
 ## Read pulse
 
 Build the `api-test` image as below, then run the [wire test](../docker/read-pulse-test.py) with no network or capabilities. The fixture creates its own temporary RAW image. It tests normal login, a multi-PDU 64 KiB READ(10), exact data, both reserved tags, no status sequence advance, silence after non-read commands, no idle repeats and closing with a pending timer. Also run the API test with `-e TGTDOCK_READ_PULSE=1` to check CHAP, real QEMU I/O, shutdown and silent-client expiry with the feature enabled.

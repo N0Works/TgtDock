@@ -35,6 +35,7 @@ api('scan',401)
 api('images',401)
 api('cleanup',401,id='unknown',action='quarantine')
 api('dashboard',401)
+change('media_type',401,id=1,mode='ssd')
 change('read_pulse',401,id=1,mode='on')
 change('tcp_congestion',401,id=1,mode='reno')
 api('optimize',401,apply=True)
@@ -177,6 +178,8 @@ assert api('dashboard')['disks'][0]['tcp_congestion'] == 'inherit'
 assert 'reno' in choices
 change('tcp_congestion',id=1,mode='reno')
 check_pulse('inherit', None)
+assert api('dashboard')['disks'][0]['media_type'] == 'hdd'
+change('media_type',id=1,mode='ssd')
 change('read_pulse',409,id=999,mode='on')
 change('read_pulse',id=1,mode='off')
 change('publish',id=1)
@@ -220,12 +223,29 @@ def check_tcp(mode):
     return lines[0].split()[-1]
 
 
+def check_media(mode, rate):
+    assert api('dashboard')['disks'][0]['media_type'] == mode
+    result = subprocess.check_output(
+        ['iscsi-inq', '-i', client, '-e', '1', '-c', '177', f"iscsi://127.0.0.1/{row['target']}/1"],
+        env=dict(os.environ, LIBISCSI_CHAP_USERNAME=row['user'], LIBISCSI_CHAP_PASSWORD=secret),
+        text=True, timeout=8)
+    assert f'Medium Rotation Rate:{rate}RPM' in result.splitlines(), result
+    wait_state('published')
+
+
+check_media('ssd', 1)
+change('media_type',id=1,mode='hdd')
+check_media('hdd', 7200)
+
 # Keep a client logged in while checking session detection and removal guards.
 with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as pc:
     try:
         wait_state('connected')
         change('unpublish',409,id=1)
         peer = check_tcp('reno')
+        change('media_type',id=1,mode='ssd')
+        assert check_tcp('reno') == peer and pc.poll() is None
+        assert api('dashboard')['disks'][0]['media_type'] == 'ssd'
         for mode in ['inherit', *choices, 'reno']:
             change('tcp_congestion',id=1,mode=mode)
             assert check_tcp(mode) == peer
@@ -236,6 +256,8 @@ with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DE
     finally:
         pc.communicate(b'quit\n', timeout=8)
     assert pc.returncode == 0
+wait_state('published')
+check_media('ssd', 1)
 baseline = image.stat().st_blocks
 io('write -P 0x5a 0 1M', 'write -P 0x6b 2M 1M', 'flush')
 written = image.stat().st_blocks
@@ -272,6 +294,8 @@ api('dashboard',401)
 api('login',password=password)
 restored = api('dashboard')['disks'][0]
 assert restored['target'] == row['target'] and restored['state'] == 'published'
+check_media('ssd', 1)
+print('PASS: default HDD, offline and live media changes, same session and restored VPD B1')
 check_pulse('on', True)
 change('tcp_congestion',id=1,mode='inherit')
 assert api('dashboard')['disks'][0]['tcp_congestion'] == 'inherit'

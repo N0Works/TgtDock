@@ -24,6 +24,7 @@ type Disk = {
   state: string;
   phase: string;
   connected: boolean;
+  media_type: "hdd" | "ssd";
   read_pulse: "inherit" | "on" | "off";
   tcp_congestion: "inherit" | Congestion;
   size: number;
@@ -523,6 +524,16 @@ function Details({
       {(offline || waiting || disk.state === "connected") && (
         <>
           <label>
+            {t.mediaType}
+            <select value={disk.media_type} onChange={(e) =>
+              save({ action: "media_type", id: disk.id, mode: e.target.value })
+            }>
+              <option value="hdd">HDD</option>
+              <option value="ssd">SSD</option>
+            </select>
+            {disk.connected && <small>{t.mediaReconnect}</small>}
+          </label>
+          <label>
             {t.readPulse}
             <select value={disk.read_pulse} onChange={(e) =>
               save({ action: "read_pulse", id: disk.id, mode: e.target.value })
@@ -945,7 +956,7 @@ function Dashboard() {
     try {
       await api("change", { request });
       const fresh = await reload();
-      if (request.action === "read_pulse" || request.action === "tcp_congestion") return;
+      if (request.action === "media_type" || request.action === "read_pulse" || request.action === "tcp_congestion") return;
       const next = request.action === "create"
         ? fresh?.disks.find((d) => d.name === request.name)
         : request.action === "publish" && fresh?.disks.find((d) => d.id === request.id);

@@ -90,8 +90,28 @@ impl TcpPolicy {
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaType {
+    #[default]
+    Hdd,
+    Ssd,
+}
+
+impl MediaType {
+    pub fn rotation_rate(self) -> &'static str {
+        // SCSI VPD B1: 1 means non-rotating, not one revolution per minute.
+        match self {
+            Self::Hdd => "7200",
+            Self::Ssd => "1",
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Disk {
+    #[serde(default)]
+    pub media_type: MediaType,
     #[serde(default)]
     pub read_pulse: ReadPulse,
     #[serde(default)]
@@ -160,6 +180,11 @@ pub enum Action {
         secret: String,
         #[serde(default)]
         overcommit: bool,
+    },
+    #[serde(rename = "media_type")]
+    MediaType {
+        id: i64,
+        mode: MediaType,
     },
     #[serde(rename = "read_pulse")]
     ReadPulse {
@@ -425,7 +450,7 @@ impl Store {
                     _ => "review",
                 }
             };
-            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"read_pulse":d.read_pulse,"tcp_congestion":d.tcp_congestion}));
+            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"media_type":d.media_type,"read_pulse":d.read_pulse,"tcp_congestion":d.tcp_congestion}));
         }
         Ok(
             json!({"portal": self.portal, "ready": live.is_some(), "locations": self.locations,
@@ -440,6 +465,7 @@ impl Store {
         let id = match &action {
             Action::Create { .. } => return self.create(action),
             Action::Publish { id }
+            | Action::MediaType { id, .. }
             | Action::ReadPulse { id, .. }
             | Action::TcpCongestion { id, .. }
             | Action::Unpublish { id }
@@ -452,6 +478,11 @@ impl Store {
             .find(|d| d.id == id)
             .context("Unknown disk")?;
         let setting = match action {
+            Action::MediaType { mode, .. } => {
+                let previous = d.media_type.rotation_rate();
+                d.media_type = mode;
+                Some(("rotation_rate", previous, mode.rotation_rate()))
+            }
             Action::ReadPulse { mode, .. } => {
                 let previous = d.read_pulse.value();
                 d.read_pulse = mode;
@@ -485,9 +516,9 @@ impl Store {
                 return Ok(tx.commit()?);
             }
             // A CLI timeout may follow a successful update. Restore the old policy on either failure.
-            let result = engine::set_target(id, name, value).and_then(|()| Ok(tx.commit()?));
+            let result = engine::set_setting(id, name, value).and_then(|()| Ok(tx.commit()?));
             if result.is_err() {
-                engine::set_target(id, name, previous)?;
+                engine::set_setting(id, name, previous)?;
             }
             return result;
         }
@@ -616,6 +647,7 @@ impl Store {
         )
         .context("Cannot reserve disk name")?;
         let mut d = Disk {
+            media_type: MediaType::default(),
             read_pulse: ReadPulse::Inherit,
             tcp_congestion: Congestion::Inherit,
             id: tx.last_insert_rowid(),
@@ -653,12 +685,17 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
-    fn legacy_disks_inherit_and_invalid_pulse_modes_are_rejected() {
+    fn legacy_disk_defaults_and_invalid_setting_modes() {
         let disk: Disk = serde_json::from_value(json!({
             "id":1,"name":"Games","location":"default","key":"a","inode":1,"gib":1,
             "client":"iqn.test","ip":"127.0.0.1","phase":"offline"
         }))
         .unwrap();
+        assert!(matches!(disk.media_type, MediaType::Hdd));
+        for mode in [json!(null), json!("auto"), json!("7200"), json!(1)] {
+            let req = json!({"action":"media_type","id":1,"mode":mode});
+            assert!(serde_json::from_value::<Action>(req).is_err());
+        }
         assert!(matches!(disk.read_pulse, ReadPulse::Inherit));
         assert!(matches!(disk.tcp_congestion, Congestion::Inherit));
         for mode in [json!(true), json!(null), json!("auto"), json!(1)] {
