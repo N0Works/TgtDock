@@ -199,6 +199,17 @@ function GuideImage({ name }: { name: GuideName }) {
   );
 }
 
+function WindowsInitiator() {
+  const { t } = useI18n();
+  return (
+    <>
+      <strong>{t.windows.open}</strong>
+      <p>Win + R → <code>iscsicpl</code> → Enter</p>
+      <p>{t.windows.startService}</p>
+    </>
+  );
+}
+
 function LinuxGuide({ portal, disk }: { portal: string; disk: Disk }) {
   const { t } = useI18n();
   const text = t.linux;
@@ -405,13 +416,13 @@ function DiskForm({
       {!disk ? (
         <>
           <h3>{t.authorized}</h3>
-          {linux && (
+          {linux ? (
             <>
               <p>{t.linux.prerequisite}</p>
               <Copy value="sudo apt install open-iscsi" />
               <Copy value="sudo grep '^InitiatorName=' /etc/iscsi/initiatorname.iscsi" />
             </>
-          )}
+          ) : <WindowsInitiator />}
           <label>
             {t.initiator}
             <input
@@ -586,6 +597,7 @@ function Details({
         <details key={disk.state} open={waiting}>
           <summary>{t.windowsConnection}</summary>
           <ol className="connection-steps">
+            <li><WindowsInitiator /></li>
             <li>
               <strong>{t.windows.portal}</strong>
               <p>{t.windows.portalHint}</p>

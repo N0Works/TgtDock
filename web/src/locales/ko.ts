@@ -134,7 +134,7 @@ export const ko: typeof en = {
     liveGrow: "Linux에서는 연결 중 용량 확장을 검증하지 않았습니다. 먼저 취소를 누르세요. 연결 중이라면 이 디스크의 모든 파일시스템을 마운트 해제하고 연결을 끊으세요. 그런 다음 게시를 해제하고 오프라인 상태에서 확장하세요.",
   },
   initiator: "초기자 IQN",
-  initiatorHint: "시작 메뉴에서 iSCSI 초기자를 여세요. iqn.으로 시작하는 값을 끝까지 복사해 소문자로 입력하세요.",
+  initiatorHint: "iqn.으로 시작하는 값을 끝까지 복사해 소문자로 입력하세요.",
   ipHint: "PC의 설정 → 네트워크 및 인터넷에서 사용 중인 연결의 속성을 열어 IPv4 주소를 확인하세요. NAT 환경이라면 iSCSI 서버에서 보이는 PC의 주소를 입력하세요.",
   clientIp: "PC의 IPv4 주소",
   chap: "CHAP 비밀번호",
@@ -175,6 +175,8 @@ export const ko: typeof en = {
   windowsConnection: "Windows 연결 방법",
   enlarge: "새 탭에서 크게 보기",
   windows: {
+    open: "iSCSI 초기자 열기",
+    startService: "Microsoft iSCSI 서비스를 시작할지 묻는 창이 뜨면 ‘예’를 누르세요.",
     initiator: "구성 → 초기자 이름",
     portal: "검색 → 포털 검색",
     portalHint: "iSCSI 초기자에 아래 주소와 포트를 입력하세요. 이미 등록한 포털이라면 새로 고침을 누르세요.",

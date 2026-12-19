@@ -175,7 +175,8 @@ Use ASCII letters, digits, `_` or `-` for the name. `default` is reserved.
 The **initiator IQN** identifies the PC. The **target IQN** identifies the disk. For now you need the PC’s initiator IQN and IPv4 address.
 
 - **Windows**
-  - Press `Win + R` and run `iscsicpl`. Under **Configuration → Initiator Name**, copy the full value starting with `iqn.`
+  - Press `Win + R`, type `iscsicpl` and press `Enter`. If Windows asks whether to start the Microsoft iSCSI service, choose **Yes**.
+  - Under **Configuration → Initiator Name**, copy the full value starting with `iqn.`
   - In **Settings → Network & internet**, open the active connection’s properties and find its IPv4 address, or run `ipconfig`. With NAT, use the source address seen by the server, not the VM’s private address. Several PCs can share that address, so also verify the initiator IQN.
 - **Linux**
   - Install `open-iscsi`, then copy only the value after `InitiatorName=` in `/etc/iscsi/initiatorname.iscsi`.
@@ -192,7 +193,7 @@ When the status reads **Waiting for PC**, leave the disk panel open. It has the 
 
 ## Connect from Windows
 
-Press `Win + R` and run `iscsicpl` to open **iSCSI Initiator**. Copy the values from **your disk panel**, not the [example panel](docs/images/guide.png).
+Press `Win + R`, type `iscsicpl` and press `Enter` to open **iSCSI Initiator**. If Windows asks whether to start the Microsoft iSCSI service, choose **Yes**. Copy the values from **your disk panel**, not the [example panel](docs/images/guide.png).
 
 1. **Discovery → Discover Portal:** Enter the portal address and port. If the portal is already listed, refresh it instead.
 2. **Targets:** Select the matching target IQN and choose **Connect**. **Inactive** is normal before login.

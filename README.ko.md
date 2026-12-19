@@ -175,7 +175,8 @@ docker compose logs tgtdock
 **초기자 IQN**은 PC를, **대상 IQN**은 디스크를 식별합니다. 지금은 PC의 초기자 IQN과 IPv4 주소가 필요합니다.
 
 - **Windows**
-  - `Win + R` → `iscsicpl` → **구성 → 초기자 이름**에서 `iqn.`으로 시작하는 값을 복사하세요.
+  - `Win + R`을 누르고 `iscsicpl`을 입력한 뒤 `Enter`를 누르세요. Microsoft iSCSI 서비스를 시작할지 묻는 창이 뜨면 **예**를 누르세요.
+  - **구성 → 초기자 이름**에서 `iqn.`으로 시작하는 값을 끝까지 복사하세요.
   - **설정 → 네트워크 및 인터넷**에서 사용 중인 연결의 속성을 열거나 `ipconfig`를 실행해 IPv4 주소를 확인하세요. NAT 환경에서는 가상 머신 내부 주소가 아니라 서버에서 보이는 접속 주소를 입력하세요. 여러 PC가 같은 주소를 쓸 수 있으니 초기자 IQN도 꼭 확인하세요.
 - **Linux**
   - `open-iscsi`를 설치한 뒤 `/etc/iscsi/initiatorname.iscsi`에서 `InitiatorName=` 뒤의 값만 복사하세요.
@@ -192,7 +193,7 @@ docker compose logs tgtdock
 
 ## Windows에서 연결하기
 
-`Win + R` → `iscsicpl`로 **iSCSI 초기자**를 여세요. [연결 정보 화면 예시](docs/images/guide.ko.png)를 참고하되 값은 본인의 대시보드에서 복사하세요.
+`Win + R` → `iscsicpl` → `Enter`로 **iSCSI 초기자**를 여세요. Microsoft iSCSI 서비스를 시작할지 묻는 창이 뜨면 **예**를 누르세요. [연결 정보 화면 예시](docs/images/guide.ko.png)를 참고하되 값은 본인의 대시보드에서 복사하세요.
 
 1. **검색 → 포털 검색**에서 포털 주소와 포트를 입력하세요. 이미 등록했다면 새로 고침을 누르세요.
 2. **대상**에서 대상 IQN이 일치하는 항목을 선택하고 **연결**을 누르세요. 처음에는 **비활성**이 정상입니다.

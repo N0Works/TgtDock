@@ -21,7 +21,7 @@
 
 **Next:** The [local regression](../validation.md#local-candidate-pair) covers the updated examples and dashboard. The [two-VM integrity trial](../validation.md#two-vm-debian-integrity-trial) used the preceding pair. Follow the [release handoff](release-handoff.md) for [CI and release checks](../validation.md#docker-hub-release-checks) on the reviewed revision.
 
-For the disk type selector, [verify the Windows display](../validation.md#reported-disk-type) on a disposable target before claiming that Windows refreshes the label in place.
+On a disposable Windows client, [check first-run guidance](../validation.md#inline-setup-checks) with the iSCSI service stopped. For the disk type selector, [verify the Windows display](../validation.md#reported-disk-type) on a disposable target before claiming that Windows refreshes the label in place.
 
 Keep fault injection isolated. Do not repurpose the active container, force logout or bypass the single-writer guard. Confirm zero sessions on both ends before maintenance. Review [site precautions](../validation.md#site-specific-precautions) before reuse. Deployment, tags and publication require separate approval.
 

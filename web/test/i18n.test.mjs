@@ -66,6 +66,10 @@ test("guide Windows users in their chosen language without screenshots", () => {
     assert.match(windows.secret, /CHAP.*12[–~]16/);
     assert.ok(windows.reconnect.includes(windows.verify));
   }
+  assert.match(en.windows.open, /iSCSI Initiator/);
+  assert.match(ko.windows.open, /iSCSI 초기자/);
+  assert.match(en.windows.startService, /Microsoft iSCSI.*Yes/);
+  assert.match(ko.windows.startService, /Microsoft iSCSI.*예/);
   assert.match(en.windows.portal, /Discover Portal/);
   assert.match(ko.windows.portal, /포털 검색/);
 });

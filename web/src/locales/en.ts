@@ -133,7 +133,7 @@ export const en = {
     liveGrow: "Online expansion is not verified on Linux. Cancel this step. If connected, unmount all filesystems on this disk and log out of the target. Then unpublish the disk and expand it offline.",
   },
   initiator: "Initiator IQN",
-  initiatorHint: "Open iSCSI Initiator from Start. Copy the entire value beginning with iqn. and enter it in lowercase.",
+  initiatorHint: "Copy the entire value beginning with iqn. and enter it in lowercase.",
   ipHint: "Open Settings → Network & internet on the PC. Check the active connection’s properties for its IPv4 address. With NAT, use the client address the iSCSI server sees.",
   clientIp: "Client IPv4 address",
   chap: "CHAP secret",
@@ -174,6 +174,8 @@ export const en = {
   windowsConnection: "Windows connection",
   enlarge: "Open full size in a new tab",
   windows: {
+    open: "Open iSCSI Initiator",
+    startService: "If Windows asks whether to start the Microsoft iSCSI service, choose Yes.",
     initiator: "Configuration → Initiator Name",
     portal: "Discovery → Discover Portal",
     portalHint: "In iSCSI Initiator, enter this address and port. If the portal is already listed, refresh it instead.",
