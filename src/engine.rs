@@ -4,14 +4,46 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::Write,
+    os::unix::process::CommandExt,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
+pub static CHILD_PID: AtomicU32 = AtomicU32::new(0);
+
+// Do not let a daemon or a replay outlive the service holding the storage locks.
+pub fn command() -> Command {
+    let parent = std::process::id();
+    let mut cmd = Command::new("/usr/local/sbin/tgtd");
+    // SAFETY: only async-signal-safe syscalls between fork and exec; check the fork race.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() as u32 != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
 fn adm(args: &[&str], secret: Option<&str>) -> Result<String> {
+    adm_until(args, secret, Instant::now() + Duration::from_secs(8))
+}
+
+fn adm_until(args: &[&str], secret: Option<&str>, end: Instant) -> Result<String> {
+    ensure!(Instant::now() < end, "TGT command timed out");
     let mut child = Command::new("/usr/local/sbin/tgtadm")
         .env_remove("SETUP_CODE")
+        .env(
+            "TGTDOCK_EXPECT_PID",
+            CHILD_PID.load(Ordering::Acquire).to_string(),
+        )
         .args(["--lld", "iscsi"])
         .args(args)
         .stdin(Stdio::piped())
@@ -23,7 +55,6 @@ fn adm(args: &[&str], secret: Option<&str>) -> Result<String> {
         let _ = pipe.write_all(value.as_bytes());
     }
     drop(pipe);
-    let end = Instant::now() + Duration::from_secs(8);
     // Drain large target listings while enforcing a deadline on the CLI.
     let output = child.stdout.take().unwrap();
     let reader = thread::spawn(move || std::io::read_to_string(output));
@@ -43,7 +74,11 @@ fn adm(args: &[&str], secret: Option<&str>) -> Result<String> {
 }
 
 pub fn show() -> Result<String> {
-    let text = adm(&["-m", "target", "-o", "show"], None)?;
+    show_until(Instant::now() + Duration::from_secs(8))
+}
+
+fn show_until(end: Instant) -> Result<String> {
+    let text = adm_until(&["-m", "target", "-o", "show"], None, end)?;
     ensure!(
         text.is_empty() || text.starts_with("Target ") && text.ends_with('\n'),
         "Invalid TGT response"
@@ -67,13 +102,15 @@ pub fn verified_targets(disks: &[Disk]) -> Result<String> {
     Ok(live)
 }
 
-pub fn check_portal(portal: std::net::SocketAddrV4) -> Result<()> {
-    let reply = adm(&["-m", "portal", "-o", "show"], None)?;
+pub fn probe(portal: std::net::SocketAddrV4, end: Instant) -> Result<String> {
+    let live = show_until(end)?;
+    let reply = adm_until(&["-m", "portal", "-o", "show"], None, end)?;
     ensure!(
         reply.trim() == format!("Portal: {portal},1"),
         "Unexpected iSCSI listener; check ISCSI_IP and ISCSI_PORT"
     );
-    Ok(())
+    ensure!(Instant::now() <= end, "TGT probe timed out");
+    Ok(live)
 }
 
 fn drain_round(
@@ -144,6 +181,26 @@ pub fn report<'a>(text: &'a str, disk: &Disk) -> Result<Option<&'a str>> {
     Ok(start.map(|i| &text[i..]))
 }
 
+pub fn link(block: Option<&str>, connected: bool) -> Option<serde_json::Value> {
+    // Parse only the target header, not an initiator-supplied alias.
+    let (header, _) = block?.split_once("    I_T nexus information:\n")?;
+    let (state, value) = header
+        .lines()
+        .find_map(|line| line.strip_prefix("        Client link: "))?
+        .split_once(' ')?;
+    let active = matches!(state, "active" | "idle" | "unresponsive");
+    if active != connected || !active && !matches!(state, "lost" | "logout") {
+        return None;
+    }
+    let last = chrono::DateTime::from_timestamp_millis(value.parse().ok()?)?;
+    if last.timestamp() <= 0 {
+        return None;
+    }
+    Some(
+        serde_json::json!({"state": state, "last":last.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)}),
+    )
+}
+
 pub fn idle(block: &str) -> Result<()> {
     let (_, tail) = block
         .split_once("    I_T nexus information:\n")
@@ -157,6 +214,12 @@ pub fn idle(block: &str) -> Result<()> {
 
 pub fn verify(block: &str, d: &Disk) -> Result<()> {
     if d.split.is_some() {
+        ensure!(
+            !block
+                .lines()
+                .any(|line| line.trim() == "Recovery required: Yes"),
+            "Split recovery required"
+        );
         let capacity = format!("LUN 1 bytes: {}", d.gib * crate::storage::GIB);
         ensure!(
             block.lines().any(|l| l.trim() == capacity),
@@ -290,7 +353,30 @@ pub fn remove(d: &Disk) -> Result<()> {
     Ok(())
 }
 
-pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Result<()> {
+// Replay is file I/O and belongs to TGT, but must not run on its portal loop.
+pub fn recover(d: &Disk) -> Result<()> {
+    ensure!(
+        d.split.is_some() && report(&show()?, d)?.is_none(),
+        "Target already present"
+    );
+    let status = command()
+        .env_remove("SETUP_CODE")
+        .env_remove("TGTDOCK_EVENTS")
+        .arg("--td-recover")
+        .arg(d.path())
+        .stdin(Stdio::null())
+        .status()?;
+    ensure!(status.success(), "Split recovery required");
+    Ok(())
+}
+
+pub fn publish(
+    d: &Disk,
+    secret: &str,
+    reclaim: bool,
+    congestion: &str,
+    stopping: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
     let tid = d.id.to_string();
     let path = d.path();
     let user = d.user();
@@ -338,6 +424,11 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Resul
         &["-m", "target", "-o", "bind", "-t", &tid, "-Q", &d.client],
         None,
     )?;
+    // The address ACL is the final admission step. Never open it on a pending stop.
+    ensure!(
+        !stopping.load(std::sync::atomic::Ordering::Acquire),
+        "Service stopping"
+    );
     adm(
         &[
             "-m",
@@ -360,6 +451,16 @@ pub fn publish(d: &Disk, secret: &str, reclaim: bool, congestion: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn client_link_requires_a_consistent_nexus_and_target_header() {
+        let text = "        Client link: idle 1767225600000\n    I_T nexus information:\n        Client link: lost 123\n";
+        assert_eq!(
+            link(Some(text), true).unwrap()["last"],
+            "2026-01-01T00:00:00.000Z"
+        );
+        assert!(link(Some(text), false).is_none());
+        assert!(link(None, false).is_none());
+    }
     #[test]
     fn drain_only_unpublishes_verified_idle_targets() {
         let idle = "    I_T nexus information:\n    LUN information:\n        LUN: 0\n";

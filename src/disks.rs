@@ -149,7 +149,7 @@ impl Disk {
             .join(".tgtdock")
             .join(format!("{}.raw", self.key))
     }
-    fn save(&mut self, db: &Connection, phase: &str) -> Result<()> {
+    pub(crate) fn save(&mut self, db: &Connection, phase: &str) -> Result<()> {
         self.phase = phase.into();
         self.persist(db)
     }
@@ -168,6 +168,10 @@ impl Disk {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Action {
+    Reserve {
+        location: String,
+        release: bool,
+    },
     Create {
         name: String,
         location: String,
@@ -215,10 +219,12 @@ pub enum Action {
 }
 
 pub struct Store {
+    pub events: crate::events::Events,
     pub tcp: TcpPolicy,
     pub db: Connection,
     pub locations: Vec<Location>,
     pub portal: String,
+    pub stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub(crate) fn size(request: u64, previous: u64, free: u64, overcommit: bool) -> Result<()> {
@@ -234,7 +240,7 @@ pub(crate) fn size(request: u64, previous: u64, free: u64, overcommit: bool) -> 
     Ok(())
 }
 
-fn policy(name: &str, client: &str, ip: Ipv4Addr, secret: &str) -> Result<()> {
+pub(crate) fn policy(name: &str, client: &str, ip: Ipv4Addr, secret: &str) -> Result<()> {
     ensure!(
         storage::identifier(name),
         "Use 1–48 letters, numbers, underscores or hyphens"
@@ -261,14 +267,40 @@ fn policy(name: &str, client: &str, ip: Ipv4Addr, secret: &str) -> Result<()> {
 
 impl Store {
     pub(crate) fn all(&self) -> Result<Vec<Disk>> {
-        let mut q = self.db.prepare("SELECT id,data FROM disks ORDER BY id")?;
+        Self::records(&self.db)
+    }
+    pub(crate) fn records(db: &Connection) -> Result<Vec<Disk>> {
+        let mut q = db.prepare("SELECT id,data,name FROM disks ORDER BY id")?;
         let mut disks = Vec::new();
         let mut keys = std::collections::HashSet::new();
-        for row in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-            let (id, text) = row?;
+        for row in q.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (id, text, name) = row?;
             let d: Disk = serde_json::from_str(&text)?;
             ensure!(
                 d.id == id
+                    && (1..=i64::from(i32::MAX)).contains(&id)
+                    && d.name == name
+                    && matches!(
+                        d.phase.as_str(),
+                        "creating"
+                            | "growing"
+                            | "growing_live"
+                            | "offline"
+                            | "publishing"
+                            | "published"
+                            | "unpublishing"
+                            | "interrupted"
+                            | "restoring"
+                            | "deleting"
+                    )
+                    && (d.grow_to.is_none()
+                        || matches!(d.phase.as_str(), "growing" | "growing_live"))
                     && d.key.len() == 32
                     && d.key.bytes().all(|b| b.is_ascii_hexdigit())
                     && keys.insert(d.key.clone())
@@ -291,12 +323,17 @@ impl Store {
             .iter()
             .find(|l| l.id == id)
             .context("Unknown storage")?;
-        ensure!(l.free.is_some(), "Storage offline");
+        ensure!(l.free.is_some() && !l.release_only, "Storage offline");
         l.check()?;
         Ok(l)
     }
-    fn export(&self, d: &Disk) -> Result<()> {
-        let files = self.pieces(d)?;
+    pub(crate) fn export(&self, d: &Disk) -> Result<()> {
+        ensure!(
+            !self.stopping.load(std::sync::atomic::Ordering::Acquire),
+            "Service stopping"
+        );
+        let files = self.publication_pieces(d)?;
+        crate::integrity::invalidate(&self.db, d, "publish")?;
         let reclaim = files.iter().all(|p| {
             self.locations
                 .iter()
@@ -309,7 +346,19 @@ impl Store {
         if d.split.is_some() {
             parts::manifest(d.path(), d.gib, &files)?;
         }
-        let result = engine::publish(d, &secret, reclaim, self.tcp.resolve(d.tcp_congestion));
+        let result = (|| {
+            if self.pending_redo(d)? {
+                engine::recover(d)?;
+                self.pieces(d)?;
+            }
+            engine::publish(
+                d,
+                &secret,
+                reclaim,
+                self.tcp.resolve(d.tcp_congestion),
+                &self.stopping,
+            )
+        })();
         if d.split.is_some() {
             let _ = fs::remove_file(d.path());
         }
@@ -356,7 +405,18 @@ impl Store {
             let _ = engine::grow(d.id, 'A', &token);
             return Err(err);
         }
-        let _ = engine::grow(d.id, 'C', &token);
+        // Activation never blocks TGT's portal loop behind a boundary sync.
+        for attempt in 0..=8 {
+            if engine::grow(d.id, 'C', &token).is_ok() || attempt == 8 {
+                break;
+            }
+            let live = engine::show()?;
+            let block = engine::report(&live, d)?.context("Missing target")?;
+            if engine::verify(block, d).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
         let live = engine::show()?;
         engine::verify(engine::report(&live, d)?.context("Missing target")?, d)
     }
@@ -397,9 +457,15 @@ impl Store {
             }
             if matches!(d.phase.as_str(), "creating" | "growing") {
                 if let Err(err) = self.reconcile(&mut d) {
+                    self.events.send("image", d.id, "-");
                     eprintln!("Disk {} needs review ({}): {err}", d.id, d.phase);
                 }
             } else if d.phase == "published" && self.export(&d).is_err() {
+                if self.pieces(&d).is_err() {
+                    self.events.send("image", d.id, "-");
+                } else {
+                    self.events.send("engine", 0, "-");
+                }
                 eprintln!(
                     "Disk {} not restored; check storage and target status",
                     d.id
@@ -412,7 +478,27 @@ impl Store {
         for l in &mut self.locations {
             l.refresh();
         }
-        let live = engine::show().ok();
+        for l in &self.locations {
+            self.events.condition("storage", 0, &l.id, l.free.is_none());
+            if l.free.is_some() {
+                self.events.condition(
+                    "capacity",
+                    0,
+                    &l.id,
+                    l.pressure != storage::Pressure::Normal,
+                );
+                self.events.condition(
+                    "critical",
+                    0,
+                    &l.id,
+                    l.pressure == storage::Pressure::Critical,
+                );
+            }
+        }
+        let live = crate::health::healthy()
+            .then(engine::show)
+            .and_then(Result::ok);
+        self.events.condition("engine", 0, "-", live.is_none());
         let mut rows = Vec::new();
         for d in self.all()? {
             let allocated = self
@@ -423,6 +509,8 @@ impl Store {
                         .try_fold(0u64, |sum, p| Ok(sum + p.file.metadata()?.blocks() * 512))
                 })
                 .ok();
+            self.events
+                .condition("image", d.id, "-", allocated.is_none());
             let split = d.split.as_ref().map(|layout| json!({"part_gib":layout.part_gib,"count":layout.parts.len(),"locations":layout.locations,
                 "placement":layout.locations.iter().map(|id| layout.parts.iter().filter(|p| &p.location == id).map(|p| p.gib).sum::<u64>()).collect::<Vec<_>>() }));
             let block = live
@@ -433,7 +521,10 @@ impl Store {
             let connected = block.is_some_and(|b| b.contains("        I_T nexus: "));
             let state = if live.is_none() {
                 "unknown"
-            } else if matches!(d.phase.as_str(), "creating" | "growing" | "growing_live") {
+            } else if matches!(
+                d.phase.as_str(),
+                "creating" | "growing" | "growing_live" | "restoring"
+            ) {
                 "review"
             } else if allocated.is_none() {
                 "unavailable"
@@ -450,10 +541,16 @@ impl Store {
                     _ => "review",
                 }
             };
-            rows.push(json!({"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"media_type":d.media_type,"read_pulse":d.read_pulse,"tcp_congestion":d.tcp_congestion}));
+            let integrity = crate::integrity::view(&self.db, &d)?;
+            let snapshots = crate::snapshot::list(&self.db, &d)?;
+            rows.push(json!({"snapshots":snapshots,"integrity":integrity,"id":d.id,"name":d.name,"location":d.location,"split":split,"size":d.gib*GIB,"allocated":allocated,"state":state,"phase":d.phase,"client":d.client,"ip":d.ip,"target":d.iqn(),"user":d.user(),"connected":connected,"link":engine::link(block,connected),"media_type":d.media_type,"read_pulse":d.read_pulse,"tcp_congestion":d.tcp_congestion}));
+        }
+        let mut locations = json!(self.locations);
+        for (i, l) in self.locations.iter().enumerate() {
+            locations[i]["reserve"] = crate::reserve::status(&self.db, l);
         }
         Ok(
-            json!({"portal": self.portal, "ready": live.is_some(), "locations": self.locations,
+            json!({"portal": self.portal, "previous_stop": crate::lifecycle::previous(&self.db)?, "ready": live.is_some(), "locations": locations, "events": self.events.snapshot(),
                 "read_pulse_default": ReadPulse::Inherit.value() == "1", "disks": rows,
                 "tcp_default": self.tcp.default, "tcp_allowed": self.tcp.allowed}),
         )
@@ -463,6 +560,7 @@ impl Store {
             l.refresh();
         }
         let id = match &action {
+            Action::Reserve { location, release } => return self.reserve(location, *release),
             Action::Create { .. } => return self.create(action),
             Action::Publish { id }
             | Action::MediaType { id, .. }
@@ -534,7 +632,7 @@ impl Store {
             ensure!(
                 matches!(
                     d.phase.as_str(),
-                    "published" | "publishing" | "unpublishing"
+                    "published" | "publishing" | "unpublishing" | "interrupted"
                 ),
                 "Review incomplete disk operation"
             );
@@ -549,9 +647,12 @@ impl Store {
             d.phase == "offline" && engine::report(&engine::show()?, &d)?.is_none(),
             "Unpublish this disk first"
         );
-        self.pieces(&d)?;
+        if !matches!(action, Action::Publish { .. }) {
+            self.pieces(&d)?;
+        }
         match action {
             Action::Publish { .. } => {
+                self.publication_pieces(&d)?;
                 d.save(&self.db, "publishing")?;
                 self.export(&d)?;
                 d.save(&self.db, "published")
@@ -562,14 +663,16 @@ impl Store {
                 if let Some(layout) = &mut d.split {
                     layout.plan(self, gib, d.gib, overcommit)?;
                 } else {
-                    size(gib, d.gib, self.loc(&d.location)?.free.unwrap(), overcommit)?;
+                    size(gib, d.gib, self.loc(&d.location)?.budget()?, overcommit)?;
                 }
+                crate::integrity::invalidate(&self.db, &d, "growth")?;
                 d.grow_to = Some(gib);
                 d.save(&self.db, "growing")?;
                 if let Some(layout) = &mut d.split {
                     layout.allocate(self)?;
                 } else {
                     let file = storage::image(&d)?;
+                    size(gib, d.gib, self.loc(&d.location)?.budget()?, overcommit)?;
                     file.set_len(gib * GIB)?;
                     file.sync_all()?;
                 }
@@ -580,6 +683,10 @@ impl Store {
             }
             Action::Delete { confirm, .. } => {
                 ensure!(confirm == d.name, "Confirmation must match the disk name");
+                ensure!(
+                    crate::snapshot::list(&self.db, &d)?.is_empty(),
+                    "Delete snapshots first"
+                );
                 d.save(&self.db, "deleting")?;
                 if let Some(layout) = &d.split {
                     layout.remove(self)?;
@@ -590,6 +697,7 @@ impl Store {
                     storage::sync_dir(&dir)?;
                 }
                 self.db.execute("DELETE FROM disks WHERE id=?", [id])?;
+                crate::integrity::forget(&self.db, &d)?;
                 let root = std::path::Path::new(storage::CONFIG);
                 let cleanup = |key: &str| {
                     let _ = fs::remove_file(root.join(format!("dirty-{key}")));
@@ -637,7 +745,7 @@ impl Store {
             ensure!(locations.is_empty(), "Invalid split disk settings");
             let l = self.loc(&location)?;
             ensure!(l.sparse, "Sparse allocation not verified");
-            size(gib, 0, l.free.unwrap(), overcommit)?;
+            size(gib, 0, l.budget()?, overcommit)?;
             None
         };
         let tx = self.db.unchecked_transaction()?;
@@ -669,13 +777,15 @@ impl Store {
             self.pieces(&d)?;
             return d.save(&self.db, "offline");
         }
-        let dir = self.loc(&d.location)?.check()?;
-        let f = File::create_new(d.path())?;
+        let location = self.loc(&d.location)?;
+        let dir = location.locked_dir()?;
+        size(gib, 0, location.budget()?, overcommit)?;
+        let f = File::create_new(storage::directory(dir).join(format!("{}.raw", d.key)))?;
         d.inode = f.metadata()?.ino();
         d.save(&self.db, "creating")?;
         f.set_len(gib * GIB)?;
         f.sync_all()?;
-        storage::sync_dir(&dir)?;
+        dir.sync_all()?;
         storage::image(&d)?;
         d.save(&self.db, "offline")
     }

@@ -146,6 +146,7 @@ impl Layout {
     pub fn plan(&mut self, store: &Store, gib: u64, previous: u64, overcommit: bool) -> Result<()> {
         let mut free = Vec::new();
         let mut devices = HashSet::new();
+        let mut independent = true;
         for id in &self.locations {
             let loc = store.loc(id)?;
             ensure!(loc.sparse, "Sparse allocation not verified");
@@ -153,11 +154,14 @@ impl Layout {
                 devices.insert(loc.locked_dir()?.metadata()?.dev()),
                 "Choose distinct storage devices"
             );
-            let bytes = loc.free.context("Storage offline")?;
-            ensure!(bytes > 64 << 20, "Insufficient storage space");
-            free.push(bytes);
+            independent &= loc.independent;
+            free.push(loc.budget()?);
         }
-        let total = free.iter().copied().fold(0u64, u64::saturating_add);
+        let total = if independent {
+            free.iter().copied().fold(0u64, u64::saturating_add)
+        } else {
+            *free.iter().min().context("Storage offline")?
+        };
         super::disks::size(gib, previous, total, overcommit)?;
         self.append(&free, gib - previous, overcommit)
     }
@@ -168,6 +172,7 @@ impl Layout {
                 dirs.insert(p.location.clone(), store.loc(&p.location)?.locked_dir()?);
             }
             let dir = dirs[&p.location];
+            store.loc(&p.location)?.budget()?;
             let path = storage::directory(dir).join(format!("{}.part", p.key));
             let f = File::create_new(path)?;
             p.inode = f.metadata()?.ino();
@@ -191,7 +196,24 @@ impl Layout {
 }
 
 impl Store {
+    pub fn pending_redo(&self, d: &Disk) -> Result<bool> {
+        let Some(layout) = &d.split else {
+            return Ok(false);
+        };
+        let first = layout.parts.first().context("Invalid split disk record")?;
+        let dir = self.loc(&first.location)?.locked_dir()?;
+        let path = storage::directory(dir).join(format!(".redo-{}", d.key));
+        match path.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
     pub fn pieces<'a>(&self, d: &'a Disk) -> Result<Vec<Piece<'a>>> {
+        ensure!(!self.pending_redo(d)?, "Split recovery required");
+        self.publication_pieces(d)
+    }
+    pub(crate) fn publication_pieces<'a>(&self, d: &'a Disk) -> Result<Vec<Piece<'a>>> {
         let Some(layout) = &d.split else {
             let dev = self.loc(&d.location)?.locked_dir()?.metadata()?.dev();
             let file = storage::image(d)?;

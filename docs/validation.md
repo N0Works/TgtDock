@@ -358,6 +358,51 @@ The template was prepared with shell assistance. The live Windows client used a 
 
 A quarantine survived restart. Restore refused a name collision and later succeeded without overwriting data. Direct purge, a wrong name and substitution of a different file at the quarantine path were rejected. Confirmed purge removed only the selected image. The nine-case mount matrix checked skipped locations and live targets. The desktop browser used fixture data to exercise comparison, quarantine, restore and rejected/confirmed deletion. A 390 px check covered the inventory panel. Rust tests, Clippy, web and runtime builds passed. No production images were scanned. Large-array throughput, Unraid filesystem support for no-replace rename and physical space recovery after purge remain unverified.
 
+## Integrated beta.6 local checks
+
+**2026-12-26T00:57:34Z — Debian WSL2, Linux 5.15.167.4, UID:GID 99:100, no effective capabilities, separate loopback and capped disposable tmpfs.** On the integrated service, the restart, engine-health, split-boundary and client link fixtures passed again. A separate authenticated wire check also repeated capacity hysteresis, refusal of overcommit at critical pressure, independent I/O, repeated RAW and split ENOSPC events across restart, a locked event database, and reserve release/reprobe/refill after restart at zero free space. Rust 1.91.1 locked offline tests: 25 passed, one Btrfs-only test ignored; Clippy with warnings denied and formatting passed. Node 24 dashboard build and 15 tests passed. This does not replace the Docker build, API, engine, mount and fault suites on the final tree. Docker Desktop stayed stopped.
+
+## Offline snapshot protocol
+
+Use a new disposable `boundary-test` instance with the restart test's capped tmpfs mounts and `/snapshot-test.py`. The first phase runs the production binary without preload. The second phase explicitly opts into a **test-only sparse clone stand-in**, not a production fallback. The interposer also terminates the test process immediately after linking, exchanging or unlinking a part.
+
+**2026-12-26T00:51:49Z — isolated Debian WSL2.** Real tmpfs refused RAW and split clones without exposing copies. Emulated clones exercised independent data changes, SHA-256 checks, missing and altered parts (including preserved mtime), orphan protection, insufficient space on the second mapping, typed confirmation and same-layout restore. Both formats retained the original recovery set, target/access settings and authenticated data after restart and explicit publication. Confirmed integrity invalidation, growth refusal, interrupted creation/deletion, a real engine exit during verification and a process exit between exchanges. The mixed generation stayed unpublished and could not be modified. This does **not** demonstrate physical Reflink or power-loss durability.
+
+Dashboard fixture: English at 1280 px and Korean at 360 px displayed mismatch offsets and the two-field restore confirmation without horizontal overflow. Verified the selected ID, typed ID and disk name in the submitted mock request, not a live browser restore.
+
+Still required on an authorized disposable Reflink-capable filesystem: run without any interposer, check extent sharing and space before/after writes, sync, restore and delete on both layouts. Exercise ENOSPC, interruption and remount. Do not infer real CoW support from the protocol fixture.
+
+## Offline integrity checks
+
+Run `/integrity-test.py` in a new `boundary-test` fixture on the same capped disposable tmpfs mounts as the restart test. Its test-only preload pauses a 1 MiB offline read. Test both RAW and two-location split disks, never a real image. **2026-12-26T00:54:41Z — passed on isolated Debian WSL2.** Baselines survived restart. Same-size changes, a punched hole, a new block and changes on both sides of a part boundary produced the expected offsets without touching the images. Missing/replaced parts or checksum files, a competing lock, damaged or reordered records, low config space, a concurrent mutation, cancellation and process kill did not produce a verified result. Tested exclusion of publication, cleanup-related scans, growth, deletion and optimization, stale baselines before authenticated writes and UNMAP (confirmed zero readback) and after growth, retained differences and explicit reset. Restore invalidation is covered by the separate snapshot fixture.
+
+## Client communication and reconnection
+
+Run `/link-test.py` in a fresh isolated API fixture with the same disposable tmpfs mounts and private loopback as the restart test. No host networking changes. Use real probe intervals. Check both pulse settings and each locally allowed policy. A paused application can still ACK TCP; also strand traffic in both directions and break the relay. Repeat separately on an authorized Windows client and physical switch. Record session, application and volume outcomes separately. Do not replay a write whose response was lost.
+
+**2026-12-26T00:35:10Z — private Debian WSL2 fixture:** before the fix a second authenticated login with the same IQN/ISID displaced the writer. Afterward, retries with zero TSIH, matching TSIH and same or different CID were refused, including while unresponsive. The original remained usable until expiry. In 24 concurrent cases (host cubic or Reno, pulse off/on), 1/5/15/30 s stalls starting just after login survived. At 30 s starting with an unanswered probe, three had expired and one was still delayed and expired shortly afterward. TGT ends one expired session per work tick. All 60 s cases expired. Stale tags did not reset contact. Abrupt client exit and simulated relay loss required fresh CHAP login; incorrect CHAP was refused. IQN, LUN 1, serial and flushed patterns matched. Unacknowledged writes in the timed stalls were observed on readback, not retried; this is not a durability guarantee. BBR unavailable. No Windows, kernel initiator or physical switch result is implied.
+
+## Engine health and automatic recovery
+
+Use the [engine fixture](../docker/engine-health-test.py) in the same isolated instance as the restart test below, substituting `/engine-health-test.py` on a new set of disposable mounts. The fixture stops and kills only its own foreground TGT and temporarily occupies the isolated loopback port. Check a rejected wrong management peer, read-only `/app/tgtdock --health`, independent detection of unresponsive control, recovery after confirmed exit, quarantined active split and RAW sessions, original authenticated access and flushed data, a second crash, a port conflict and a simultaneous stop. Verify the replacement stays alive while an active session drains. **2026-12-26T00:22:16Z — passed in the private Debian WSL2 fixture** with a real TGT child and the built management binary, including wrong-peer rejection. This does not test Docker's health scheduling or any external orchestrator.
+
+## Shutdown evidence and restart
+
+Run the [restart test](../docker/restart-test.py) in the `boundary-test` image below with the same `/disks` mounts, `--tmpfs /config:uid=99,gid=100,size=96m --entrypoint python3` and `/restart-test.py` after the image name. Use only an empty isolated instance. The fixture destroys its own test configuration.
+
+**2026-12-26T00:10:10Z — Debian WSL2, same isolation as the boundary fixture.** Authenticated loopback FLUSH and readback survived normal drain and process-group termination. Killing the service mid-write and again during replay preserved the complete new request on the next verified restore. Missing and replaced images and corrupt redo did not prevent independent RAW access. Checked interrupted deletion, legacy shutdown evidence, missing and corrupt databases and enrollment mismatch. A SIGKILL does not simulate loss of host page cache, controller cache or power. Abrupt shutdown of a separate disposable host and the Docker invocation remain unverified.
+
+## Split boundary recovery
+
+Use fresh, size-limited tmpfs only. This fixture fills a disposable filesystem and deliberately kills its own TGT. The fault interposer is confined to the separate test target.
+
+```sh
+docker build --target boundary-test -t tgtdock:boundary-test .
+docker run --rm --network=none --cap-drop=ALL --tmpfs /disks:uid=99,gid=100,size=96m --tmpfs /disks/extra:uid=99,gid=100,size=88m tgtdock:boundary-test
+```
+
+**2026-12-26T00:02:48Z — local fixture scope.** The earlier 128 KiB request changed only the first 64 KiB on failure. With the patched backend, [wire checks](../docker/boundary-test.py) on Debian WSL2 5.15.167.4, GCC 14.2, private mount, PID, user and network namespaces (UID 99, no effective capabilities) preserved both halves on full storage or insufficient combined log + data space. Checked missing parts, FUA, VPD limits, repeat, punch, rejected descriptors, overlapping requests, FLUSH, live growth and another LUN during a stalled write. [Fault injection](../docker/boundary-fault.c) covered short writes, ENOSPC, sync and unlink errors, exits during write and repeated replay, damaged records, replaced images, appended layout and unrelated markers. These are process interruptions, not power-loss tests. Docker build/run of the new target, Windows, persistent filesystems and physical durability remain unverified.
+
 ## Split image checks
 
 Use `docker/split-test.py` in the isolated exported `api-test` root described below, with fresh Btrfs filesystems at `/disks` and `/disks/extra` (512 and 768 MiB), a 192 MiB `/config` tmpfs and only loopback. Never use real storage. Check invalid layouts, a 500 GiB virtual disk with 125 sparse parts, placement, SCSI capacity, boundary reads and writes, physical bytes, flush, discard, incremental tracking, per-mount sharing, growth across short parts, restart, missing and replaced files, cleanup protection and deletion. Run the existing RAW suites separately.
@@ -774,6 +819,27 @@ Run the engine, wire and API tests below on disposable loopback storage. Check t
 | 1 MiB sequential QD8, 1 ms pulse, two alternating 25 s runs each | BBR → Reno | 274.70 → 279.25 | 144.693 → 43.870 |
 
 Repeated values are arithmetic means of the individual run statistics, not pooled percentiles. During a separate 30 s BBR run, three intervals about 10 s apart had a four-segment congestion window and ~48–54 MiB/s of acknowledged data, consistent with [Linux 6.18 BBR ProbeRTT](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.18/net/ipv4/tcp_bbr.c). No consistent benefit from replacing `TCP_CORK` with immediate sends or `MSG_MORE`. A trial adaptive timer over-sent hints on 128 KiB reads and was not retained. The 1 ms timer did not eliminate every ~41 ms outlier. Do not infer game startup time, other networks or a universally faster algorithm from these results.
+
+## Local capacity and reserve checks
+
+Build the API test stage below. Never fill a host mount or Docker volume. The first command fills only a verified, capped 160 MiB tmpfs; the second uses a new anonymous volume for a bounded 16 MiB allocation and never fills it. Both remove their disposable fixtures on exit.
+
+```sh
+docker run --rm --network=none --cap-drop=ALL --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=160m --tmpfs /disks/extra:uid=99,gid=100,size=160m --entrypoint python3 tgtdock:api-test /capacity-test.py
+docker run --rm --network=none --cap-drop=ALL --tmpfs /config:uid=99,gid=100 --volume /disks --entrypoint python3 tgtdock:api-test /capacity-test.py
+```
+
+Check both warning and critical recovery thresholds, refusals with overcommit, live I/O on a separate location, full-mount restart, release-only mode, reprobe and replenishment. Reject substitutions, links, nonzero replacement data and interrupted reserve state without truncation. Docker Desktop Linux 29.10.2, Linux 5.15.167.4, UID 99 passed on capped tmpfs and an anonymous ext4 volume. Only tmpfs tested exhaustion. This does not verify other storage implementations or host power loss.
+
+## Local event fault injection
+
+Use the local API test image below and the pinned `tgt-build` stage. Never fill an uncapped mount. The C fixture checks all four operation classes, short transfers, error preservation and a saturated datagram queue. The API fixture checks real failed RAW and split writes, immediate shutdown, counts after restart, redaction, an exclusively locked event database and unaffected reads on another target. It releases the temporary filler while stopped so the normal allocation probe can run. The full API test separately checks engine death and silent session loss.
+
+```sh
+docker build --target tgt-build -t tgtdock:events-check .
+docker run --rm -i --network=none --cap-drop=ALL --read-only --user 99:100 --tmpfs /tmp:exec,uid=99,gid=100,size=64m tgtdock:events-check sh -c 'cd /tgt/usr && cc -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I. -x c - -o /tmp/check && timeout 5 /tmp/check' < docker/events-test.c
+docker run --rm --network=none --cap-drop=ALL --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=96m --entrypoint python3 tgtdock:api-test /events-test.py
+```
 
 ## Local API test
 

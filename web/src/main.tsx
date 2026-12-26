@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@fontsource-variable/public-sans/index.css";
 import "./style.css";
 import { LanguagePicker, LanguageProvider, useI18n } from "./i18n";
-import { canCreate, loginIssue } from "./guidance";
+import { canCreate, loginIssue, splitBudget } from "./guidance";
 import { linuxCommands, portalAddress, validAddress, validInitiator } from "./initiator";
 
 type Location = {
@@ -13,6 +13,10 @@ type Location = {
   sparse: boolean;
   reclaim: boolean;
   read_only: boolean;
+  pressure: "normal" | "warning" | "critical";
+  independent: boolean;
+  release_only: boolean;
+  reserve: { state: "none" | "held" | "released" | "review" | "unsupported"; released?: number };
 };
 type Congestion = "bbr" | "reno";
 const tcpNames = { bbr: "BBR", reno: "Reno" };
@@ -24,6 +28,9 @@ type Disk = {
   state: string;
   phase: string;
   connected: boolean;
+  link?: { state: string; last: string } | null;
+  snapshots?: { id: string; at: string; state: string; size: number; recovery: boolean }[];
+  integrity?: { state: string; checked: number; at: string; baseline: boolean; stale: string | null; differences: number; offsets: number[] } | null;
   media_type: "hdd" | "ssd";
   read_pulse: "inherit" | "on" | "off";
   tcp_congestion: "inherit" | Congestion;
@@ -48,7 +55,18 @@ type Optimization = {
   cache_failed: boolean;
   limited: boolean;
 };
+type LocalEvent = {
+  kind: string;
+  reason: string;
+  disk: number;
+  location: string;
+  count: number;
+  last: string;
+};
 type Data = {
+  scan?: { id: number; checked: number; snapshot?: boolean } | null;
+  previous_stop: string;
+  events: { degraded: boolean; records: LocalEvent[] };
   optimization: Optimization;
   ready: boolean;
   setup_code_present: boolean;
@@ -306,11 +324,11 @@ function DiskForm({
   const address = portalAddress(portal);
   const location = locations.find((l) => l.id === id);
   const selected = locations.filter((l) => paths.includes(l.id));
-  const available = split ? selected.reduce((total, l) => total + (l.free ?? 0), 0) : location?.free;
+  const available = split ? splitBudget(selected, paths.length) : location?.free;
   const over = available != null && size * GiB > available;
   const parts = (disk?.split?.count ?? 0) + Math.ceil((size - (disk?.size ?? 0) / GiB) / partSize);
   const invalid = split ? !paths.length || selected.length !== paths.length || selected.some((l) => !canCreate(l)) || parts > 4096
-    : !location || (disk ? location.free === null : !canCreate(location));
+    : !location || !canCreate(location);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const { overcommit, ...fields } = Object.fromEntries(
@@ -371,7 +389,7 @@ function DiskForm({
                   onChange={(e) => setPaths(e.target.checked ? [...paths, l.id] : paths.filter((p) => p !== l.id))} />
                 {l.id} · {l.free === null ? t.states.unavailable : t.free(bytes(l.free))}
               </label>)}
-              <strong>{t.selectedFree(bytes(available ?? 0))}</strong>
+              <strong>{(selected.length > 1 && selected.some((l) => !l.independent) ? t.minimumFree : t.selectedFree)(bytes(available ?? null))}</strong>
               <small>{t.splitHint}</small>
             </fieldset>
           </> : <label>
@@ -475,6 +493,44 @@ function DiskForm({
     </form>
   );
 }
+function Snapshots({ disk, save }: { disk: Disk; save: (request: Change) => void }) {
+  const { t, bytes } = useI18n();
+  const text = t.snapshots;
+  const [pending, choose] = useState<{ id: string; action: "restore" | "delete" }>();
+  function submit(action: string, snapshot?: string, fields?: FormData) {
+    save({ action: "snapshot", request: { action, id: disk.id, snapshot,
+      confirm: fields?.get("confirm"), confirm_id: fields?.get("confirm_id") } });
+    choose(undefined);
+  }
+  return <details>
+    <summary>{text.title} ({disk.snapshots?.length ?? 0})</summary>
+    <p>{text.hint}</p>
+    <button onClick={() => submit("create")}>{text.create}</button>
+    {disk.snapshots?.map(s => {
+      const ready = s.state === "ready" || s.state === "verified";
+      return <section key={s.id}>
+        <h4>{s.recovery ? text.recovery : text.title} · {bytes(s.size)}</h4>
+        <code>{s.id}</code>
+        <small>{s.at} · {label(text.states, s.state, text.states.review)}</small>
+        {pending?.id === s.id ? <form onSubmit={e => {
+          e.preventDefault();
+          submit(pending.action, s.id, new FormData(e.currentTarget));
+        }}>
+          <p role="alert">{pending.action === "restore" ? text.restoreWarning : text.deleteWarning}</p>
+          <label>{text.diskName}<input required name="confirm" autoComplete="off" /></label>
+          <label>{text.id}<input required name="confirm_id" autoComplete="off" /></label>
+          <button className="danger">{pending.action === "restore" ? text.restore : text.remove}</button>
+          <button type="button" onClick={() => choose(undefined)}>{t.cancel}</button>
+        </form> : <div className="row">
+          {(ready || s.state === "review" || s.state === "checking") && <button onClick={() => submit("verify", s.id)}>{text.verify}</button>}
+          {ready && s.size === disk.size && <button onClick={() => choose({ id: s.id, action: "restore" })}>{text.restore}…</button>}
+          {s.state !== "restoring" && <button className="danger" onClick={() => choose({ id: s.id, action: "delete" })}>{text.remove}…</button>}
+        </div>}
+      </section>;
+    })}
+  </details>;
+}
+
 function Details({
   data,
   disk,
@@ -488,7 +544,7 @@ function Details({
 }) {
   const { t, bytes } = useI18n();
   const [action, setAction] = useState("");
-  const canStop = ["publishing", "published", "unpublishing"].includes(
+  const canStop = ["publishing", "published", "unpublishing", "interrupted"].includes(
     disk.phase,
   );
   const tcpDefault = data.tcp_default === "host" ? t.tcpHost : tcpNames[data.tcp_default];
@@ -508,6 +564,9 @@ function Details({
       <p role="status" className={"status " + disk.state}>
         {label(t.states, disk.state, t.states.unknown)} · {t.sizeAt(bytes(disk.size), paths.join(", "))}
       </p>
+      {disk.link && <p role={disk.link.state === "unresponsive" ? "alert" : undefined}>
+        {label(t.link, disk.link.state, t.states.unknown)} · {t.lastContact} <time dateTime={disk.link.last}>{disk.link.last}</time>
+      </p>}
       {disk.split && <p>{t.partSummary(disk.split.count, disk.split.part_gib)}
         <small>{disk.split.locations.map((id, i) => `${id}: ${disk.split!.placement[i]} GiB`).join(" · ")}</small>
       </p>}
@@ -655,11 +714,31 @@ function Details({
       )}
       {offline && (
         <>
+          <details>
+            <summary>{t.integrity.title}</summary>
+            <p>{t.integrity.hint}</p>
+            {disk.integrity && <>
+              <p role="status">{label(t.integrity.states, disk.integrity.state, t.integrity.states.unverified)} · {bytes(disk.integrity.checked)} / {bytes(disk.size)}
+                <small>{disk.integrity.at}</small></p>
+              {!!disk.integrity.differences && <p role="alert">{t.integrity.differences(disk.integrity.differences)}
+                <code>{disk.integrity.offsets.map(n => n / 1048576).join(", ")}</code></p>}
+              {disk.integrity.baseline && !disk.integrity.stale && <button onClick={() => call("integrity")}>{t.integrity.verify}</button>}
+            </>}
+            <form onSubmit={e => {
+              e.preventDefault();
+              save({ action: "integrity", id: disk.id, confirm: new FormData(e.currentTarget).get("confirm") });
+              e.currentTarget.reset();
+            }}>
+              <label>{t.integrity.confirm(disk.name)}<input name="confirm" required autoComplete="off" /></label>
+              <button>{t.integrity.record}</button>
+            </form>
+          </details>
+          <Snapshots disk={disk} save={save} />
           <hr />
           {!action && (
             <div className="row">
               {grow}
-              <button className="danger" onClick={() => setAction("delete")}>
+              <button disabled={!!disk.snapshots?.length} className="danger" onClick={() => setAction("delete")}>
                 {t.deleteDisk}
               </button>
             </div>
@@ -966,6 +1045,16 @@ function Dashboard() {
     setBusy(true);
     setError("");
     try {
+      if (request.action === "snapshot") {
+        await api("snapshot", { request: request.request });
+        await reload();
+        return;
+      }
+      if (request.action === "integrity" || request.action === "cancelintegrity") {
+        await api(request.action, { id: request.id, confirm: request.confirm });
+        await reload();
+        return;
+      }
       await api("change", { request });
       const fresh = await reload();
       if (request.action === "media_type" || request.action === "read_pulse" || request.action === "tcp_congestion") return;
@@ -998,7 +1087,8 @@ function Dashboard() {
   const disk = data.disks.find((d) => d.id === selected);
   const linux = guides[disk?.id ?? 0] ?? /^iqn\.\d{4}-\d{2}\.(org\.debian|org\.open-iscsi|com\.ubuntu):/.test(disk?.client ?? "");
   const blocked = stale || !data.ready;
-  const maintenance = data.optimization.state === "running";
+  const maintenance = data.optimization.state === "running" || !!data.scan;
+  const scanning = data.disks.find(d => d.id === data.scan?.id);
   const available = data.locations.some(canCreate);
   const newDisk = (
     <button className="primary" disabled={blocked || maintenance || !available} onClick={() => open(0)}>
@@ -1035,6 +1125,29 @@ function Dashboard() {
           {data.disks.length > 0 && newDisk}
         </div>
         {warning && <p role="alert">{warning}</p>}
+        {data.previous_stop && !["clean", "first"].includes(data.previous_stop) && (
+          <p role="alert">{label(t.previousStop, data.previous_stop, t.previousStop.legacy)} {t.checkWrites}</p>
+        )}
+        {data.events.degraded && <p role="alert">{t.eventsDegraded}</p>}
+        {data.events.records.length > 0 && (
+          <details className="events">
+            <summary>{t.events} · {label(t.eventNames, data.events.records[0].kind, t.states.unknown)}</summary>
+            <ol>
+              {data.events.records.map((event) => (
+                <li key={JSON.stringify([event.kind, event.disk, event.location, event.reason])}>
+                  <time dateTime={event.last}>{event.last}</time>
+                  <span>
+                    {event.disk > 0 && `${data.disks.find((d) => d.id === event.disk)?.name ?? t.disk} #${event.disk} · `}
+                    {event.location && `${event.location} · `}
+                    <strong>{label(t.eventNames, event.kind, t.states.unknown)}</strong>
+                    {event.reason !== "-" && ` · ${label(t.eventReasons, event.reason, t.states.unknown)}`}
+                  </span>
+                  <span>{t.eventCount(event.count)}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
         {data.setup_code_present && (
           <div className="warning">
             {blocked || data.disks.some((d) => d.connected) ? t.clearLater : (
@@ -1105,7 +1218,7 @@ function Dashboard() {
               />
             )}
             <small>
-              {l.read_only
+              {l.release_only ? t.releaseOnly : l.read_only
                 ? t.readOnlyHint
                 : l.free === null
                   ? t.mountHint
@@ -1113,14 +1226,24 @@ function Dashboard() {
                     ? t.sparseUnknown
                     : l.reclaim ? t.reclaim : t.sparseOnly}
             </small>
-            {l.free !== null && l.total && l.free < l.total * 0.1 ? (
-              <p role="alert">
-                {t.lowSpace(l.id)}
-              </p>
-            ) : null}
+            {l.free !== null && l.pressure !== "normal" && (
+              <p role="alert">{l.pressure === "critical" ? t.criticalSpace(l.id) : t.lowSpace(l.id)}</p>
+            )}
+            {l.reserve.state === "review" ? <p role="alert">{t.reserveReview}</p>
+              : l.reserve.state === "unsupported" ? <small>{t.reserveUnsupported}</small> : (
+              <div className="row">
+                <small>{l.reserve.state === "released" ? t.reserveReleased(bytes(l.reserve.released ?? null))
+                  : l.reserve.state === "held" ? t.reserveHeld : t.reserveHint}</small>
+                <button disabled={stale || busy || maintenance || l.free === null ||
+                  (l.reserve.state !== "held" && (l.release_only || l.free <= 96 * 2 ** 20))}
+                  onClick={() => save({action: "reserve", location: l.id, release: l.reserve.state === "held"})}>
+                  {l.reserve.state === "held" ? t.releaseReserve : t.makeReserve}
+                </button>
+              </div>
+            )}
           </section>
         ))}
-        <OptimizationPanel key={`${data.optimization.daily}:${data.optimization.timezone}:${data.optimization.idle_minutes}`} job={data.optimization} blocked={blocked || busy} reload={reload} />
+        <OptimizationPanel key={`${data.optimization.daily}:${data.optimization.timezone}:${data.optimization.idle_minutes}`} job={data.optimization} blocked={blocked || busy || !!data.scan} reload={reload} />
       </main>
       <dialog
         ref={drawer}
@@ -1142,7 +1265,10 @@ function Dashboard() {
           </button>
         </div>
         {(error || warning) && <p role="alert">{error ? errorText(error) : warning}</p>}
-        {maintenance && <p role="status">{t.optimization.states.running}</p>}
+        {data.scan && scanning ? <div className="row">
+          <p role="status">{data.scan.snapshot ? t.snapshots.working : t.integrity.title} · {scanning.name}{!data.scan.snapshot && ` · ${bytes(data.scan.checked)} / ${bytes(scanning.size)}`}</p>
+          <button disabled={busy} onClick={() => save({ action: "cancelintegrity", id: scanning.id })}>{t.cancel}</button>
+        </div> : maintenance && <p role="status">{t.optimization.states.running}</p>}
         <fieldset disabled={blocked || busy || maintenance}>
           {typeof selected === "number" && (selected === 0 || disk) && (
             <label>

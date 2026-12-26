@@ -328,6 +328,7 @@ api('dashboard',401)
 api('login',password=password)
 restored, = api('dashboard')['disks']
 assert restored['state'] == 'published' and restored['target'] == row['target']
+assert any(e['kind'] == 'engine' for e in api('dashboard')['events']['records'])
 assert image.stat().st_ino == inode and image.stat().st_size == 2**30
 io('read -P 0 0 1M', 'read -P 0x6b 2M 1M', 'read -P 0x7c 4M 1M')
 
@@ -378,6 +379,7 @@ with subprocess.Popen(base + [opts], stdin=subprocess.PIPE, stdout=subprocess.DE
             pc.kill()
 wait_state('published')
 io('read -P 0x7c 4M 1M')
+assert any(e['kind'] == 'lost' and e['disk'] == 1 for e in api('dashboard')['events']['records'])
 print(f'PASS: independent login blocked until silent session expired in {elapsed:.1f}s; data retained')
 
 # Drop the client's TCP connection without sending an iSCSI logout.

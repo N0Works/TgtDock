@@ -95,6 +95,11 @@ def check(case):
     assert dashboard['ready'] and len(dashboard['disks']) == 2
     rows = {d['location']: d for d in dashboard['disks']}
     locations = {loc['id']: loc for loc in dashboard['locations']}
+    if initial and Path('/disks').stat().st_dev == extra.stat().st_dev:
+        assert all(not l['independent'] and l['reserve']['state']=='unsupported' for l in locations.values())
+        t.change('reserve',409,location='default',release=False)
+        t.change('create',409,name='Shared',location='default',locations=['default','extra'],
+                 part_gib=1,overcommit=True,**params)
     expected = []
     for name in ('default', 'extra'):
         assert locations[name]['read_only'] == (case.endswith('-ro') and name == blocked)

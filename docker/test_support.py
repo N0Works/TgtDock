@@ -3,6 +3,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import runpy
+import socket
+import struct
 import ssl
 import subprocess
 import time
@@ -63,6 +66,78 @@ def iscsi(row, key):
             f"initiator-name={client},user={row['user']},password-secret=chap")
     base = ['qemu-io', '--object', f'secret,id=chap,file={key}', '--image-opts', '-d', 'unmap']
     return base, opts
+
+
+class Wire:
+    """Small authenticated initiator for isolated immediate writes and readback."""
+    def __init__(self, row, *, tsih=0, cid=0, password=None):
+        wire = runpy.run_path(str(Path(__file__).with_name('read-pulse-test.py')))
+        self.receive = wire['receive']
+        self.sock = socket.create_connection(('127.0.0.1', 3260), timeout=4)
+        try:
+            status = wire['login'](self.sock, client, row['target'], row['user'], password or secret,
+                                   tsih=tsih, cid=cid, session=self)
+            self.status = wire['command'](self.sock, 1, status, False)
+            self.sn = 2
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def send(self, offset=0, data=None, size=4096):
+        # READ(16), WRITE(16) or SYNCHRONIZE CACHE(10).
+        req = bytearray(48)
+        if data is not None:
+            size = len(data)
+        assert 0 <= size <= 8192 and not (offset | size) % 512
+        req[:2] = bytes([1, 0x81 if not size else 0xc1 if data is None else 0xa1])
+        req[5:8] = len(data or b'').to_bytes(3, 'big')
+        req[9] = 1
+        struct.pack_into('!IIII', req, 16, self.sn, size, self.sn, self.status)
+        opcode = 0x35 if not size else 0x88 if data is None else 0x8a
+        struct.pack_into('!BBQI', req, 32, opcode, 0, offset // 512, size // 512)
+        self.sock.sendall(req + (data or b''))
+        self.sn += 1
+        return self.sn - 1
+
+    def nop(self, h):
+        assert h[0] == 0x20 and h[16:20] == b'\xff'*4
+        if h[20:24] == b'\xff'*4:
+            return False
+        reply = bytearray(48)
+        reply[:2] = b'\x40\x80'
+        reply[16:24] = h[16:24]
+        struct.pack_into('!II', reply, 24, self.sn, self.status)
+        self.sock.sendall(reply)
+        return True
+
+    def result(self, logout=False):
+        while True:
+            h, body = self.receive(self.sock)
+            if h[0] != 0x20:
+                break
+            self.nop(h)
+        assert (h[0] == 0x26 and not h[2] if logout else h[0] in (0x21, 0x25)) and h[3] == 0, h.hex()
+        assert int.from_bytes(h[24:28], 'big') == self.status
+        self.status += 1
+        return int.from_bytes(h[16:20], 'big'), body
+
+    def io(self, offset=0, data=None, size=4096):
+        expected = self.send(offset, data, size)
+        tag, body = self.result()
+        assert tag == expected
+        return body
+
+    def logout(self):
+        req = bytearray(48)
+        req[:2] = b'\x06\x80'
+        struct.pack_into('!I4xII', req, 16, self.sn, self.sn, self.status)
+        self.sock.sendall(req)
+        tag, body = self.result(logout=True)
+        assert tag == self.sn and not body
+        self.close()
+
+    def close(self):
+        self.sock.close()
 
 
 def targets(proc):

@@ -7,8 +7,8 @@ RUN curl -fsSL https://codeload.github.com/fujita/tgt/tar.gz/f2b6215a74280b5bd97
     echo 'f84ad111ea6f20f36311469b42c4afd913f02fdd842ea2d7f5f1ff31d9da15be  tgt.tar.gz' | sha256sum -c - && \
     tar xzf tgt.tar.gz --strip-components=1
 COPY docker/tgt.patch .
-COPY docker/td_read_pulse.h docker/td_congestion.h usr/iscsi/
-COPY docker/td_dirty.h docker/td_parts.h docker/td_gate.h usr/
+COPY docker/td_read_pulse.h docker/td_congestion.h docker/td_link.h usr/iscsi/
+COPY docker/td_dirty.h docker/td_parts.h docker/td_gate.h docker/td_events.h docker/td_redo.h usr/
 RUN patch --fuzz=0 -p1 < tgt.patch && make -C usr -j4 tgtd tgtadm
 
 FROM base AS engine
@@ -37,13 +37,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry python3 collect-rust.py
 FROM engine AS api
 COPY --from=rust-build /tgtdock /app/tgtdock
 COPY docker/start.sh /app/start.sh
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=2 CMD ["/app/tgtdock", "--health"]
 ENTRYPOINT ["sh", "/app/start.sh"]
 
 FROM api AS api-test
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3 libiscsi-bin qemu-utils qemu-block-extra iproute2
 RUN install -d -o 99 -g 100 /config /disks /disks/extra
-COPY docker/test_support.py docker/mount-test.py docker/read-pulse-test.py /
+COPY docker/test_support.py docker/mount-test.py docker/read-pulse-test.py docker/events-test.py docker/capacity-test.py docker/link-test.py /
 COPY docker/api-test.py /test.py
 USER 99:100
 ENTRYPOINT ["python3", "-u", "/test.py"]
@@ -54,6 +55,15 @@ COPY web/package*.json ./
 RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY web/ ./
 RUN npm run build
+
+FROM tgt-build AS boundary-fault
+COPY docker/boundary-fault.c .
+RUN cc -O2 -Wall -Werror -shared -fPIC boundary-fault.c -o /boundary-fault.so
+
+FROM api-test AS boundary-test
+COPY --from=boundary-fault /boundary-fault.so /
+COPY docker/boundary-test.py docker/restart-test.py docker/engine-health-test.py docker/integrity-test.py docker/snapshot-test.py /
+ENTRYPOINT ["python3", "-u", "/boundary-test.py"]
 
 FROM base AS debian-sources
 WORKDIR /sources

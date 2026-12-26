@@ -75,11 +75,7 @@ pub(crate) fn share(src: &File, from: u64, dst: &File, to: u64) -> Result<()> {
 }
 
 pub(crate) fn btrfs(file: &File) -> Result<bool> {
-    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    if unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(unsafe { info.assume_init() }.f_type == libc::BTRFS_SUPER_MAGIC)
+    Ok(crate::storage::filesystem(file)? == libc::BTRFS_SUPER_MAGIC)
 }
 
 #[derive(Default)]

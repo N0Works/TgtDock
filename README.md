@@ -245,6 +245,12 @@ UUID=<UUID> /mnt/storage ext4 _netdev,nofail 0 0
 
 ## Troubleshooting
 
+**Waiting for a client reply** appears after two unanswered probes. **Last contact** shows when the server last received a login, command, data or valid probe reply, not when a write reached storage. Recent I/O refers to the last ten seconds. A stalled session still owns the disk. Even the same PC may need to retry after the old session ends, normally about 30–40 seconds after it stopped responding. Check the target, disk and pending writes on the PC before resuming. Do not blindly repeat a write that lost its reply.
+
+Open **Recent events** above the disk list to distinguish a client logout from a lost connection, a disk error or an engine outage. Each entry shows the last occurrence in UTC and a count. For a failed write or flush, pause writes and check the indicated storage before retrying. Reconnecting does not prove the data was saved.
+
+The last 128 event groups stay in `/config` across normal restarts. Dashboard checks report changes they observe. A crash, full queue or unavailable history can leave gaps. Check container logs for collection warnings. No notifications leave the container.
+
 | Symptom | Check first |
 | --- | --- |
 | Dashboard won’t open | Container status and logs → server address → HTTPS port `8326` |
@@ -294,7 +300,9 @@ Windows can list the same target under different ports on one IP. Both commands 
 <details>
 <summary>A write was interrupted, storage is read-only or the disk needs review</summary>
 
-- **Interrupted write:** Pause new writes. Keep other clients off the disk. Restore the original target and let the original client resolve pending I/O. Check storage events, the volume and affected files against backups or known hashes. Reconcile uncertain writes in the application. A [failed write across split parts](docs/validation.md#isolated-interruption-and-recovery-trial) can change the first part but leave the next one untouched. Check both sides of the boundary before retrying. Never blindly replay writes or shorten system-wide timeouts.
+- **Interrupted write:** Pause new writes. Keep other clients off the disk. Restore the original target and let the original client resolve pending I/O. Check storage events, the volume and affected files against backups or known hashes. Reconcile uncertain writes in the application. For a write across split parts, TgtDock keeps a temporary recovery record beside the first part. Keep it with all the original parts. Publication can finish an interrupted write even if the client never saw success. If verification fails, leave the disk offline and preserve the record for review. Split LUNs advertise 16 MiB transfers and one discard range per command. Boundary writes need extra free space and a filesystem with verifiable file identity. Never blindly replay writes or shorten system-wide timeouts.
+- **Engine failure:** Docker health checks report whether TGT responds, not whether every disk is usable. After a confirmed engine exit, TgtDock tries one restart after three seconds. A hung engine is not forcibly restarted. A disk with an unresolved session or recovery record stays out of service. Check the client and storage, then unpublish and republish only after resolving any pending writes. Another engine exit requires operator intervention.
+- **After a restart:** A dashboard warning distinguishes an unexpected stop, interrupted recovery and missing shutdown records. A normal stop does not prove every application write reached storage. Only verified, previously published disks return automatically. If the configuration is missing or damaged, restore it with the matching storage. Never start over with an empty database.
 - **Interrupted deletion:** TgtDock will not retry deletion automatically. Keep the configuration, surviving files and backups together. Do not recreate missing parts or edit the database. A remaining disk entry does not mean its data still exists. With all clients disconnected and TgtDock stopped, preserve the failed set. Follow the [isolated restore procedure](docs/validation.md#live-mount-change-and-cold-restore) using configuration and **all** mappings from one verified pre-deletion backup. Rolling back also affects unrelated disks.
 - **Read-only:** Restore the original mount and write permissions. Even if other locations still work, disconnect all clients before restarting.
 - **Needs review:** After interrupted single RAW creation or growth, startup can return the disk to **Offline** only if its identity and size match. Verify the final size before publishing. If still blocked, keep the original files and configuration together. Check logs and consistent backups. Do not edit SQLite or recreate the disk.
@@ -303,9 +311,24 @@ Windows can list the same target under different ports on one IP. Both commands 
 
 ## Operate safely
 
+**Offline snapshots.** Disconnect and unpublish first. Under **Snapshots**, create and verify a snapshot before relying on it. Every backing location must support Reflink and linking unnamed files. There is no full-copy fallback. Snapshots share the underlying storage, and later writes can consume more space. Keep a separate backup. A snapshot taken before disk expansion cannot be restored to shrink the disk.
+
+For restore or deletion, enter the disk name and snapshot ID. Restore keeps the current data as a separate **Before restore** snapshot and leaves the disk offline. Review the data before setting a new integrity baseline or publishing. If restore was interrupted, preserve all parts and `/config` together for recovery. Do not rename files or recreate the disk. Delete snapshots explicitly before deleting a disk.
+
+**Offline integrity check.** Disconnect and unpublish the disk. Only after checking the data independently, enter the disk name to set a baseline. Compare later to find changed 1 MiB blocks. The first 16 offsets appear in MiB. This does not repair data or check the guest filesystem. A cancelled or interrupted check is incomplete. Only an explicit new baseline clears previous differences. Publishing (even without confirmed writes), growing or restoring makes the old baseline unusable. Allow up to 40 MiB per TiB of nonzero blocks in `/config` for each generation, including temporary overlap when replacing it.
+
 - **Unpublishing keeps the file. Deleting a disk destroys its data.** Before unpublishing, updating, stopping or restarting, disconnect the client and confirm both sides show no session.
 - **Back up configuration and disks together** with clients disconnected and the service stopped. Protect `.tgtdock` directories: they contain the TLS private key and recoverable CHAP secrets. Never move or edit active images. Restoring to a different inode requires review.
 - **Watch free space on each storage device.** User-share totals can exceed the space on one backing disk. Server support for hole punching does not guarantee Windows reclaim.
+
+<details>
+<summary>Low space and emergency recovery</summary>
+
+TgtDock warns below 10% free or at 80 MiB or less. At 64 MiB or less it blocks creation and growth, even with thin provisioning confirmed. Existing disks stay connected, but writes can fail. Free more than 72 MiB in total to lift the block. The warning clears above both 12% and 88 MiB.
+
+On an independent direct filesystem, use **Reserve 16 MiB** while more than 96 MiB is free. **Release reserve** returns that space for recovery. Check the measured gain, free more space and reserve it again manually. If the service started with a full disk, verify target status after release. Never rename or delete `.reserve` yourself. This cannot guarantee space for filesystem metadata or prevent other programs from using the released blocks. Shared and unverified mappings may not offer this feature.
+
+</details>
 
 <details>
 <summary>Compare duplicates and quarantine unregistered images</summary>

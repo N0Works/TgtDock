@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canCreate, loginIssue } from "../src/guidance.ts";
+import { canCreate, loginIssue, splitBudget } from "../src/guidance.ts";
 
 test("check UTF-8 byte limits, not JavaScript string lengths", () => {
   assert.equal(loginIssue("가".repeat(4)), undefined);
@@ -19,8 +19,16 @@ test("check only first-run fields at enrollment", () => {
 });
 
 test("only offer creation on usable storage", () => {
-  const location = { sparse: true, read_only: false, free: 64 * 2 ** 20 + 1 };
+  const location = { sparse: true, read_only: false, pressure: "warning", release_only: false, free: 64 * 2 ** 20 + 1 };
   assert.ok(canCreate(location));
-  for (const change of [{ sparse: false }, { read_only: true }, { free: null }, { free: location.free - 1 }])
+  for (const change of [{ pressure: "critical" }, { release_only: true }, { sparse: false }, { read_only: true }, { free: null }, { free: location.free - 1 }])
     assert.ok(!canCreate({ ...location, ...change }));
+});
+
+test("never add uncertain backing capacity or call unknown space zero", () => {
+  const a = { independent: true, free: 160 };
+  assert.equal(splitBudget([a], 2), null);
+  assert.equal(splitBudget([a, { ...a, free: null }], 2), null);
+  assert.equal(splitBudget([a, { independent: false, free: 200 }], 2), 160);
+  assert.equal(splitBudget([a, { independent: true, free: 200 }], 2), 360);
 });

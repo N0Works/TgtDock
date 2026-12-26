@@ -20,15 +20,20 @@
 @@ -85 +92 @@
 -	task->req.ttt = cpu_to_be32(tcp_conn->ttt);
 +	task->req.ttt = cpu_to_be32(ttt);
-@@ -93 +100,4 @@
+@@ -93 +100,5 @@
++#include "td_link.h"
 +#include "td_read_pulse.h"
 +#include "td_congestion.h"
 +
  static void iscsi_tcp_nop_work_handler(void *data)
+@@ -107,0 +116,3 @@
++		if (tcp_conn->nop_inflight_count >= 2 && tcp_conn->iscsi_conn.td_session == 1 &&
++		    tcp_conn->iscsi_conn.session)
++			tcp_conn->iscsi_conn.session->target->td_link = TD_LATE;
 @@ -120 +130 @@
 -		iscsi_send_ping_nop_in(tcp_conn);
 +		iscsi_queue_nop_in(tcp_conn, tcp_conn->ttt);
-@@ -126,10 +136,13 @@
+@@ -126,10 +136,14 @@
 -static void iscsi_tcp_nop_reply(long ttt)
 +static void iscsi_tcp_nop_reply(struct iscsi_connection *conn, long ttt)
  {
@@ -46,6 +51,7 @@
 +	    tcp_conn->ttt != ttt)
 +		return;
 +	tcp_conn->nop_inflight_count = 0;
++	td_contact(conn, TD_PROBE_REPLY);
 +	/* A delayed ACK of this reply can stall the initiator's next command. */
 +	(void)setsockopt(tcp_conn->fd, IPPROTO_TCP, TCP_QUICKACK,
 +			 &quick, sizeof(quick));
@@ -93,10 +99,53 @@
  	tgt_event_del(tcp_conn->fd);
 +	pulse_close(tcp_conn);
  	conn->state = STATE_CLOSE;
+@@ -642,0 +663 @@
++		td_link_report(target, b);
+--- a/usr/iscsi/conn.c
++++ b/usr/iscsi/conn.c
+@@ -85,0 +86,2 @@
++/* TgtDock contributors, 2026-12-25 UTC: session close reasons. GPL-2.0-only. */
++#include "../td_events.h"
+@@ -96,0 +99,6 @@
++	if (conn->session && conn->td_session)
++		conn->session->target->td_link = conn->td_session == 2 ? TD_LOGOUT : TD_LOST;
++	if (conn->session && conn->td_session == 2)
++		conn->session->td_logout = 1;
++	if (conn->td_session)
++		td_event(conn->td_session == 2 ? "logout" : "lost", conn->tid, "-", "-");
 --- a/usr/iscsi/iscsid.c
 +++ b/usr/iscsi/iscsid.c
 @@ -0,0 +1 @@
 +/* Modified by TgtDock contributors, 2026-12-17 UTC: login ACLs, session limits and NOP handling. GPL-2.0-only. */
+@@ -276,13 +277,2 @@
+-		if (!req->tsih) {
+-			struct iscsi_connection *ent, *next;
+-
+-			/* do session reinstatement */
+-			session_get(session);
+-			list_for_each_entry_safe(ent, next, &session->conn_list,
+-						 clist) {
+-				conn_close(ent);
+-			}
+-			session_put(session);
+-
+-			session = NULL;
+-		} else if (req->tsih != session->tsih) {
++		/* TgtDock, 2026-12-26 UTC: never evict or join an existing writer. */
++		if (req->tsih && req->tsih != session->tsih) {
+@@ -294,7 +284,5 @@
+-		} else if (conn_find(session, conn->cid)) {
+-			/* do connection reinstatement */
+-		}
+-
+-		/* add a new connection to the session */
+-		if (session)
+-			conn_add_to_session(conn, session);
++		}
++		rsp->status_class = ISCSI_STATUS_CLS_TARGET_ERR;
++		rsp->status_detail = ISCSI_LOGIN_STATUS_NO_RESOURCES;
++		conn->state = STATE_EXIT;
++		return;
 @@ -567 +567 @@
 -		if (ip_acl(conn->tid, conn) && iqn_acl(conn->tid, conn)) {
 +		if (ip_acl(conn->tid, conn) || iqn_acl(conn->tid, conn)) {
@@ -110,10 +159,21 @@
 +				goto fail;
 +			}
  			ret = session_create(conn);
+@@ -2031,0 +2038,4 @@
++	if (!err && (op == ISCSI_OP_SCSI_CMD || op == ISCSI_OP_SCSI_DATA_OUT))
++		td_contact(conn, op == ISCSI_OP_SCSI_DATA_OUT ||
++			(hdr->flags & (ISCSI_FLAG_CMD_READ | ISCSI_FLAG_CMD_WRITE)) ?
++			TD_DATA : TD_COMMAND);
 @@ -2227 +2235 @@
 -			conn->tp->ep_nop_reply(be32_to_cpu(task->req.ttt));
 +			conn->tp->ep_nop_reply(conn, be32_to_cpu(task->req.ttt));
-@@ -2377,4 +2385,7 @@
+@@ -2328,2 +2336,4 @@
+-		if (op == ISCSI_OP_LOGOUT)
++		if (op == ISCSI_OP_LOGOUT) {
++			conn->td_session = 2;
+ 			conn->state = STATE_CLOSE;
++		}
+@@ -2377,4 +2387,7 @@
  nodata:
 -	dprintf("no more data\n");
 -	conn->tp->ep_event_modify(conn, EPOLLIN);
@@ -123,6 +183,9 @@
 +		conn->tp->ep_event_modify(conn, EPOLLIN);
 +	}
  	return -EAGAIN;
+@@ -2824,0 +2838,2 @@
++			conn->td_session = 1;
++			td_contact(conn, TD_ESTABLISHED);
 --- a/usr/iscsi/transport.h
 +++ b/usr/iscsi/transport.h
 @@ -42 +42 @@
@@ -130,13 +193,46 @@
 +	void (*ep_nop_reply) (struct iscsi_connection *conn, long ttt);
 --- a/usr/iscsi/iscsid.h
 +++ b/usr/iscsi/iscsid.h
-@@ -277,0 +278,3 @@
+@@ -74,0 +75 @@
++	int td_logout; /* TgtDock: completed logout, 2026-12-26 UTC. GPL-2.0-only. */
+@@ -147,0 +148 @@
++	int td_session; /* TgtDock: established or logged out, 2026-12-25 UTC. */
+@@ -277,0 +279,5 @@
++	uint64_t td_contact, td_io;
++	enum { TD_WAITING, TD_CONNECTED, TD_LATE, TD_LOGOUT, TD_LOST } td_link;
 +	/* TgtDock per-target TCP settings, 2026-12-17 UTC. GPL-2.0-only. */
 +	int read_pulse;
 +	const char *tcp_cc;
-@@ -334,0 +338,2 @@
+@@ -334,0 +338,4 @@
++enum td_input { TD_ESTABLISHED, TD_COMMAND, TD_DATA, TD_PROBE_REPLY };
++extern void td_contact(struct iscsi_connection *conn, enum td_input input);
 +extern int iscsi_set_congestion(struct iscsi_target *target, const char *value);
 +extern void iscsi_set_read_pulse(struct iscsi_target *target, int enabled);
+--- a/usr/iscsi/session.c
++++ b/usr/iscsi/session.c
+@@ -63,0 +64,14 @@
++/* TgtDock contributors, 2026-12-26 UTC. GPL-2.0-only.
++ * Record admission before any I/O. Only a drained, logged-out nexus clears it. */
++static int td_admission(int tid, char busy)
++{
++	const char *value = getenv("TGTDOCK_GUARD_FD");
++	char *end;
++	long fd;
++	if (!value)
++		return 0;
++	fd = strtol(value, &end, 10);
++	return fd < 3 || *end || tid < 1 ||
++		pwrite(fd, &busy, 1, tid) != 1;
++}
++
+@@ -124 +138,2 @@
+-	err = it_nexus_create(target->tid, tsih, 0, session->info);
++	err = td_admission(target->tid, 1) ? -EIO :
++		it_nexus_create(target->tid, tsih, 0, session->info);
+@@ -172 +187,2 @@
+-		it_nexus_destroy(session->target->tid, session->tsih);
++		if (!it_nexus_destroy(session->target->tid, session->tsih) && session->td_logout)
++			td_admission(session->target->tid, 0);
 --- a/usr/iscsi/target.c
 +++ b/usr/iscsi/target.c
 @@ -0,0 +1 @@
@@ -166,6 +262,25 @@
 +++ b/usr/tgtadm.c
 @@ -0,0 +1 @@
 +/* Modified by TgtDock contributors, 2026-12-13 UTC: read CHAP secrets from stdin. GPL-2.0-only. */
+@@ -235,0 +236,9 @@
++	/* TgtDock contributors, 2026-12-26 UTC. Pin management to our child. GPL-2.0-only. */
++	if ((path = getenv("TGTDOCK_EXPECT_PID"))) {
++		struct ucred peer;
++		socklen_t size = sizeof(peer);
++		if (getsockopt(*fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) ||
++		    size != sizeof(peer) || peer.uid != geteuid() ||
++		    peer.pid <= 0 || peer.pid != strtol(path, NULL, 10))
++			return EPERM;
++	}
+@@ -276 +286 @@
+-			if (ret == ECONNREFUSED)
++			if (ret == ECONNREFUSED || ret == ENOENT)
+@@ -279,0 +290,2 @@
++			if (ret)
++				return ret;
+@@ -324 +336 @@
+-	if (err < 0) {
++	if (err) {
 @@ -586,3 +586,10 @@
  		case 'p':
 -			password = optarg;
@@ -182,22 +297,28 @@
 +++ b/usr/bs_rdwr.c
 @@ -0,0 +1 @@
 +/* Modified by TgtDock contributors, 2026-12-17 UTC: storage, handoff and cached reads. GPL-2.0-only. */
-@@ -42,0 +43 @@
+@@ -42,0 +43,3 @@
++#include "target.h"
++#include "td_events.h"
 +#include "td_dirty.h"
-@@ -55,3 +56,8 @@
+@@ -55,3 +56,11 @@
 -	/* The file that bs_rdwr_create() opened, and its size */
 -	int fd;
 -	uint64_t size;
 +	struct td_piece *parts;
-+	unsigned loaded;
++	unsigned loaded, tid;
 +	char stage[33];
 +	_Atomic unsigned count;
 +	_Atomic uint64_t size;
 +	bool split;
++	_Atomic int fenced;
++	int dirfd;
++	char redo[39];
 +	int gate, armed;
 +	pthread_mutex_t handoff;
-@@ -64,0 +69,3 @@
+@@ -64,0 +69,4 @@
 +#include "td_parts.h"
++#include "td_redo.h"
 +#include "td_gate.h"
 +
 @@ -76 +83 @@
@@ -221,11 +342,17 @@
 @@ -140 +147 @@
 -	const char *write_buf = NULL;
 +	char *write_buf = NULL;
-@@ -141,0 +149,4 @@
-+	if (td_resume(cmd->dev)) {
+@@ -141,0 +149,10 @@
++	if (rdwr->fenced || td_resume(cmd->dev) || rdwr->fenced) {
++		scsi_set_in_resid_by_actual(cmd, 0);
 +		set_medium_error(cmd);
 +		return;
 +	}
++	if (rdwr->split && cmd->scb[0] == UNMAP && !td_unmap_valid(rdwr, cmd)) {
++		cmd_error_sense(cmd, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB);
++		return;
++	}
++
 @@ -157 +168 @@
 -		ret = pread(fd, tmpbuf, length, offset);
 +		ret = td_io(rdwr, TD_READ, tmpbuf, offset, length);
@@ -242,17 +369,34 @@
 @@ -254,2 +264 @@
 -		ret = pwrite(fd, write_buf, length,
 -			       offset);
-+		ret = td_io(rdwr, TD_WRITE, write_buf, offset, length);
++		ret = td_write(rdwr, write_buf, offset, length);
 @@ -271 +280 @@
 -				ret = fdatasync(fd);
 +				ret = td_io(rdwr, TD_SYNC, NULL, offset, length);
+@@ -277,0 +287,2 @@
++		if (rdwr->fenced)
++			break;
 @@ -279,2 +288 @@
 -			posix_fadvise(fd, offset, length,
 -				      POSIX_FADV_NOREUSE);
 +			td_io(rdwr, TD_NOREUSE, NULL, offset, length);
-@@ -288 +296 @@
+@@ -285,0 +296,13 @@
++		if (rdwr->split && td_crosses(rdwr, offset, tl)) {
++			blocksize = 1U << cmd->dev->logical_blk_shift;
++			if ((cmd->scb[1] & ~8) || (!(cmd->scb[1] & 8) &&
++			    scsi_get_out_edtl(cmd) != blocksize)) {
++				cmd_error_sense(cmd, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB);
++				break;
++			}
++			ret = cmd->scb[1] & 8 ? td_unmap(rdwr, offset, tl) :
++				td_boundary(rdwr, TD_REPEAT, scsi_get_out_buffer(cmd), offset, tl, blocksize);
++			if (ret)
++				set_medium_error(cmd);
++			break;
++		}
+@@ -288 +309 @@
 -			ret = unmap_file_region(fd, offset, tl);
-+			ret = td_io(rdwr, TD_UNMAP, NULL, offset, tl);
++			ret = td_unmap(rdwr, offset, tl);
 @@ -312,2 +320,2 @@
 -			ret = pwrite(fd, tmpbuf, blocksize, offset);
 -			if (ret != blocksize)
@@ -265,6 +409,13 @@
 -		ret = pread(fd, scsi_get_in_buffer(cmd), length,
 -			      offset);
 +		ret = td_io(rdwr, TD_READ, scsi_get_in_buffer(cmd), offset, length);
+@@ -328,2 +336,4 @@
+-		if (ret != length)
+-			set_medium_error(cmd);
++		if (ret != length) {
++			scsi_set_in_resid_by_actual(cmd, 0);
++			set_medium_error(cmd);
++		}
 @@ -332,2 +341 @@
 -			posix_fadvise(fd, offset, length,
 -				      POSIX_FADV_NOREUSE);
@@ -287,12 +438,13 @@
 +			}
 @@ -394 +404 @@
 -				if (unmap_file_region(fd, offset, tl) != 0) {
-+				if (td_io(rdwr, TD_UNMAP, NULL, offset, tl) != 0) {
++				if (td_unmap(rdwr, offset, tl) != 0) {
 @@ -397 +407 @@
 -						" length:%d\n",
 +						" length:%" PRIu64 "\n",
-@@ -425,0 +436 @@
+@@ -425,0 +436,2 @@
 +	struct bs_rdwr_info *rdwr = (struct bs_rdwr_info *)bsd->priv;
++	rdwr->dirfd = -1;
 @@ -432,6 +443,12 @@
 -	rdwr_fd = backed_file_open(bsd->path, O_RDWR|O_LARGEFILE|lu->bsoflags,
 -				   &rdwr_size, &physical_blk_size);
@@ -302,7 +454,7 @@
 -					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
 +	rdwr->split = bsd->path && !strncmp(bsd->path, "/tmp/tgtdock/", 13);
 +	if (rdwr->split) {
-+		if (td_manifest(rdwr, bsd->path)) {
++		if (td_manifest(rdwr, bsd->path) || td_directory(rdwr, bsd->path) || td_pending(rdwr)) {
 +			td_release(rdwr);
 +			return TGTADM_INVALID_REQUEST;
 +		}
@@ -327,8 +479,11 @@
 @@ -441,2 +466,0 @@
 -	if (rdwr_fd < 0)
 -		return TGTADM_INVALID_REQUEST;
-@@ -443,0 +468,6 @@
+@@ -443,0 +468,9 @@
 +	rdwr->gate = -1;
++	rdwr->tid = lu->tgt->tid;
++	rdwr->fenced = 0;
++	info->barrier = rdwr->split ? td_barrier : NULL;
 +	rdwr->armed = 0;
 +	if (pthread_mutex_init(&rdwr->handoff, NULL)) {
 +		td_release(rdwr);
@@ -363,10 +518,13 @@
 +++ b/usr/tgtd.h
 @@ -0,0 +1 @@
 +/* Modified by TgtDock contributors, 2026-12-14 UTC: LUN management hooks. GPL-2.0-only. */
-@@ -438,2 +438,5 @@
+@@ -438,2 +438,8 @@
  extern tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force);
 +extern tgtadm_err td_arm(struct scsi_lu *lu, const char *token);
 +extern int td_login(struct scsi_lu *lu);
++extern int td_split(struct scsi_lu *lu);
++extern int td_fenced(struct scsi_lu *lu);
++extern int td_recover(const char *manifest);
 +extern tgtadm_err td_grow(struct scsi_lu *lu, const char *operation);
  extern tgtadm_err tgt_device_update(int tid, uint64_t dev_id, char *name);
 --- a/usr/target.h
@@ -414,7 +572,87 @@
 -		concat_printf(b, _TAB1 "I_T nexus information:\n");
 +		concat_printf(b, _TAB1 "Session revision: %" PRIu64 "\n", target->td_revision);
 +		concat_printf(b, _TAB1 "I_T nexus information:\n");
-@@ -2098,0 +2123 @@
+@@ -2098,0 +2123,2 @@
 +				_TAB3 "LUN %" PRIu64 " bytes: %" PRIu64 "\n"
++				_TAB3 "Recovery required: %s\n"
 @@ -2113,0 +2139 @@
-+				lu->lun, lu->size,
++				lu->lun, lu->size, td_fenced(lu) ? "Yes" : "No",
+--- a/usr/tgtd.c
++++ b/usr/tgtd.c
+@@ -555,0 +556,3 @@
++	/* TgtDock contributors, 2026-12-25 UTC: isolated offline replay. GPL-2.0-only. */
++	if (argc == 3 && !strcmp(argv[1], "--td-recover"))
++		return td_recover(argv[2]);
+--- a/usr/bs_thread.h
++++ b/usr/bs_thread.h
+@@ -12,0 +13,3 @@
++	/* TgtDock contributors, 2026-12-25 UTC: per-LUN FIFO barriers. GPL-2.0-only. */
++	int (*barrier)(struct scsi_cmd *cmd);
++	unsigned running, exclusive;
+--- a/usr/bs.c
++++ b/usr/bs.c
+@@ -233,6 +233,14 @@
+-		while (list_empty(&info->pending_list))
+-			pthread_cond_wait(&info->pending_cond,
+-					  &info->pending_lock);
+-
+-		cmd = list_first_entry(&info->pending_list,
+-				       struct scsi_cmd, bs_list);
++		/* TgtDock contributors, 2026-12-25 UTC. Fence only this LUN. GPL-2.0-only. */
++		for (;;) {
++			if (!info->exclusive && !list_empty(&info->pending_list)) {
++				cmd = list_first_entry(&info->pending_list, struct scsi_cmd, bs_list);
++				if (!info->barrier)
++					break;
++				if (!info->running || !info->barrier(cmd)) {
++					info->exclusive = info->barrier(cmd);
++					info->running++;
++					break;
++				}
++			}
++			pthread_cond_wait(&info->pending_cond, &info->pending_lock);
++		}
+@@ -243,0 +252,8 @@
++		if (info->barrier) {
++			pthread_mutex_lock(&info->pending_lock);
++			info->exclusive = 0;
++			info->running--;
++			if (!info->running && !list_empty(&info->pending_list))
++				pthread_cond_broadcast(&info->pending_cond);
++			pthread_mutex_unlock(&info->pending_lock);
++		}
+--- a/usr/sbc.c
++++ b/usr/sbc.c
+@@ -257 +257,2 @@
+-	uint32_t tl;
++	/* TgtDock contributors, 2026-12-25 UTC: reject split byte overflow. GPL-2.0-only. */
++	uint64_t tl;
+@@ -365,0 +367,19 @@
++	if (td_split(lu)) {
++		switch (cmd->scb[0]) {
++		case WRITE_6: case WRITE_10: case WRITE_12: case WRITE_16:
++		case WRITE_VERIFY: case WRITE_VERIFY_12: case WRITE_VERIFY_16: case ORWRITE_16:
++			if (scsi_get_out_edtl(cmd) == (tl << lu->logical_blk_shift))
++				break;
++			asc = ASC_PARAMETER_LIST_LENGTH_ERR;
++			goto sense;
++		case WRITE_SAME: case WRITE_SAME_16:
++			if ((cmd->scb[1] & 8) || scsi_get_out_edtl(cmd) == blocksize)
++				break;
++			asc = ASC_PARAMETER_LIST_LENGTH_ERR;
++			goto sense;
++		}
++	}
++	if (td_split(lu) && tl > (UINT32_MAX >> lu->logical_blk_shift)) {
++		asc = ASC_INVALID_FIELD_IN_CDB;
++		goto sense;
++	}
+--- a/usr/spc.c
++++ b/usr/spc.c
+@@ -347,0 +348,6 @@
++			/* TgtDock contributors, 2026-12-25 UTC: split limits. GPL-2.0-only. */
++			if (pcode == 0xb0 && td_split(cmd->dev)) {
++				put_unaligned_be32((16U << 20) >> cmd->dev->logical_blk_shift, data + 8);
++				if (attrs->thinprovisioning)
++					put_unaligned_be32(1, data + 24);
++			}

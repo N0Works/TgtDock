@@ -11,6 +11,16 @@ static int td_managed_lun(struct scsi_lu *lu)
 		!strcmp(lu->bst->bs_name, "rdwr");
 }
 
+int td_split(struct scsi_lu *lu)
+{
+	return td_managed_lun(lu) && bs_rdwr_priv(lu)->split;
+}
+
+int td_fenced(struct scsi_lu *lu)
+{
+	return td_split(lu) && bs_rdwr_priv(lu)->fenced;
+}
+
 static int td_intact(struct bs_rdwr_info *rdwr)
 {
 	unsigned i;
@@ -34,6 +44,8 @@ tgtadm_err td_grow(struct scsi_lu *lu, const char *operation)
 	token = operation + 1;
 	if (strspn(token, "0123456789abcdef") != 32 || strcmp(token + 32, ","))
 		return TGTADM_INVALID_REQUEST;
+	if (r->fenced && *operation != 'A')
+		return TGTADM_LUN_ACTIVE;
 	if (*operation == 'P') {
 		td_discard(r, r->count);
 		snprintf(path, sizeof(path), "/tmp/tgtdock/grow-%.32s", token);
@@ -55,8 +67,13 @@ tgtadm_err td_grow(struct scsi_lu *lu, const char *operation)
 	for (i = 0; i < r->loaded; i++)
 		if (!td_valid(&r->parts[i]))
 			return TGTADM_INVALID_REQUEST;
-	/* Serialize only with dirty-map rebasing, not normal reads or writes. */
-	pthread_mutex_lock(&r->handoff);
+	/* Never stall the portal loop behind a boundary sync or a maintenance job. */
+	if (pthread_mutex_trylock(&r->handoff))
+		return TGTADM_LUN_ACTIVE;
+	if (r->fenced) {
+		pthread_mutex_unlock(&r->handoff);
+		return TGTADM_LUN_ACTIVE;
+	}
 	if (!__atomic_load_n(&r->armed, __ATOMIC_ACQUIRE)) {
 		for (i = r->count; i < r->loaded; i++) {
 			struct td_piece *p = &r->parts[i];
@@ -82,7 +99,7 @@ tgtadm_err td_arm(struct scsi_lu *lu, const char *token)
 	    strcmp(token + 32, ","))
 		return TGTADM_INVALID_REQUEST;
 	rdwr = bs_rdwr_priv(lu);
-	if (!td_intact(rdwr))
+	if (rdwr->fenced || !td_intact(rdwr))
 		return TGTADM_INVALID_REQUEST;
 	snprintf(name, sizeof(name), "/tmp/tgtdock/gate-%.32s", token);
 	fd = open(name, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -109,7 +126,7 @@ int td_login(struct scsi_lu *lu)
 {
 	if (td_managed_lun(lu)) {
 		struct bs_rdwr_info *rdwr = bs_rdwr_priv(lu);
-		if (rdwr->split && !td_intact(rdwr))
+		if (rdwr->split && (rdwr->fenced || !td_intact(rdwr)))
 			return -1;
 		/* Only the event loop replaces/closes gate, never an I/O thread. */
 		if (__atomic_load_n(&rdwr->armed, __ATOMIC_ACQUIRE) && ftruncate(rdwr->gate, 0))

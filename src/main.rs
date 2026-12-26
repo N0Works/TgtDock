@@ -1,10 +1,16 @@
 mod dedup;
 mod disks;
 mod engine;
+mod events;
+mod health;
 mod idle;
 mod images;
 mod incremental;
+mod integrity;
+mod lifecycle;
 mod parts;
+mod reserve;
+mod snapshot;
 mod storage;
 
 use anyhow::{Context, Result, ensure};
@@ -27,8 +33,10 @@ use std::{
     env, fs,
     net::{Ipv4Addr, SocketAddrV4},
     path::Path,
-    process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -41,6 +49,8 @@ fn token() -> String {
 struct App {
     store: Store,
     images: images::Scan,
+    integrity: Option<integrity::Job>,
+    snapshot: Option<snapshot::Job>,
     optimizer: dedup::Optimizer,
     idle: idle::Idle,
     setup: Option<String>,
@@ -63,6 +73,16 @@ enum Request {
         apply: bool,
     },
     CancelOptimization,
+    Snapshot {
+        request: snapshot::Request,
+    },
+    Integrity {
+        id: i64,
+        confirm: Option<String>,
+    },
+    CancelIntegrity {
+        id: i64,
+    },
     Schedule {
         daily: String,
         timezone: Option<String>,
@@ -119,9 +139,30 @@ impl App {
         self.images = images::Scan::default();
         self.optimizer.start(&self.store, apply, selection)
     }
+    fn finish_scan(&mut self, stop: bool) -> Result<()> {
+        if self.snapshot.as_ref().is_some_and(|j| stop || j.done()) {
+            self.snapshot.take().unwrap().finish(&self.store, stop)?;
+        }
+        if self
+            .integrity
+            .as_ref()
+            .is_some_and(|job| stop || job.done())
+        {
+            self.integrity.take().unwrap().finish(&self.store, stop)?;
+        }
+        Ok(())
+    }
     fn tick(&mut self) -> Result<()> {
+        self.finish_scan(false)?;
         self.optimizer.finish(false);
-        if self.setup.is_some() || self.optimizer.running() || self.images.comparing() {
+        if self.store.stopping.load(Ordering::Acquire)
+            || !health::healthy()
+            || self.setup.is_some()
+            || self.optimizer.running()
+            || self.integrity.is_some()
+            || self.snapshot.is_some()
+            || self.images.comparing()
+        {
             return Ok(());
         }
         let schedule = dedup::read_schedule(&self.store.db)?;
@@ -144,6 +185,9 @@ impl App {
             || headers.get("x-tgtdock").is_none_or(|v| v != "1")
         {
             return Ok(error(StatusCode::FORBIDDEN, "Invalid management origin"));
+        }
+        if self.store.stopping.load(Ordering::Acquire) {
+            return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Service stopping"));
         }
         let logged = authenticated(&headers, &self.session);
         match req {
@@ -183,9 +227,16 @@ impl App {
                         )
                         .map_err(|_| anyhow::anyhow!("Password hashing failed"))?
                         .to_string();
-                    self.store
-                        .db
-                        .execute("INSERT INTO admin VALUES (1,?)", [hash])?;
+                    let tx = self.store.db.transaction()?;
+                    tx.execute("INSERT INTO admin VALUES (1,?)", [hash])?;
+                    ensure!(
+                        tx.execute(
+                            "UPDATE lifecycle SET enrolled=1 WHERE id=1 AND enrolled=0",
+                            []
+                        )? == 1,
+                        "Invalid enrollment state"
+                    );
+                    tx.commit()?;
                     self.setup = None;
                 } else {
                     let hash: String =
@@ -213,7 +264,14 @@ impl App {
                 Ok(cookie("", 0))
             }
             Request::Dashboard => {
+                self.finish_scan(false)?;
                 let mut data = self.store.dashboard()?;
+                data["scan"] = json!(
+                    self.integrity
+                        .as_ref()
+                        .map(integrity::Job::progress)
+                        .or_else(|| self.snapshot.as_ref().map(snapshot::Job::progress))
+                );
                 data["optimization"] = self.optimizer.view(&self.store.db)?;
                 data["setup_code_present"] =
                     json!(env::var_os("SETUP_CODE").is_some_and(|code| !code.is_empty()));
@@ -226,8 +284,49 @@ impl App {
                 self.optimizer.cancel();
                 Ok(Json(json!({"ok":true})).into_response())
             }
+            Request::CancelIntegrity { id } => {
+                if let Some(job) = &self.integrity {
+                    job.cancel(id);
+                }
+                if let Some(job) = &self.snapshot {
+                    job.cancel(id);
+                }
+                Ok(Json(json!({"ok":true})).into_response())
+            }
+            _ if self.snapshot.is_some() => Ok(error(
+                StatusCode::CONFLICT,
+                "Snapshot operation in progress",
+            )),
+            _ if self.integrity.is_some() => {
+                Ok(error(StatusCode::CONFLICT, "Integrity check in progress"))
+            }
+            _ if !health::healthy() => Ok(error(StatusCode::CONFLICT, "TGT unavailable")),
             _ if self.optimizer.running() => {
                 Ok(error(StatusCode::CONFLICT, "Optimization in progress"))
+            }
+            Request::Snapshot { request } => {
+                if self.images.comparing() {
+                    return Ok(error(StatusCode::CONFLICT, "Stop image comparison first"));
+                }
+                self.images = images::Scan::default();
+                Ok(image_response(
+                    snapshot::Job::start(&self.store, request).map(|job| {
+                        self.snapshot = job;
+                        json!({"ok":true})
+                    }),
+                ))
+            }
+            Request::Integrity { id, confirm } => {
+                if self.images.comparing() {
+                    return Ok(error(StatusCode::CONFLICT, "Stop image comparison first"));
+                }
+                self.images = images::Scan::default();
+                Ok(image_response(
+                    integrity::Job::start(&self.store, id, confirm.as_deref()).map(|job| {
+                        self.integrity = Some(job);
+                        json!({"ok":true})
+                    }),
+                ))
             }
             Request::Optimize { apply } => Ok(image_response(
                 self.optimize(apply, None).map(|_| json!({"ok":true})),
@@ -327,8 +426,15 @@ async fn tls(ip: Ipv4Addr) -> Result<RustlsConfig> {
     Ok(config)
 }
 
+fn main() -> Result<()> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--health")) {
+        std::process::exit(i32::from(!health::healthy()));
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn serve() -> Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("install TLS provider");
@@ -336,7 +442,7 @@ async fn main() -> Result<()> {
     let portal = address("ISCSI", 3260)?;
     ensure!(web != portal, "Web and iSCSI addresses must differ");
     let origin = format!("https://{web}");
-    let (db, _lock) = storage::state()?;
+    let (db, lock) = storage::state()?;
     let setup = if db
         .query_row("SELECT 1 FROM admin", [], |_| Ok(()))
         .optional()?
@@ -352,7 +458,11 @@ async fn main() -> Result<()> {
         None
     };
     let locations = storage::Location::load(&db)?;
+    let (events, _receiver) = events::Events::start()?;
+    let stopping = Arc::new(AtomicBool::new(false));
     let store = Store {
+        stopping: stopping.clone(),
+        events,
         tcp: disks::TcpPolicy::load(),
         db,
         locations,
@@ -361,34 +471,19 @@ async fn main() -> Result<()> {
     let tls = tls(*web.ip()).await?;
     let listener = std::net::TcpListener::bind(web).context("Management address unavailable")?;
     listener.set_nonblocking(true)?;
-    let _control = storage::control_lock()?;
-    let mut daemon = Command::new("/usr/local/sbin/tgtd")
-        .env_remove("SETUP_CODE")
-        // A rebooted initiator can leave the sole session occupied until TCP times out.
-        .args([
-            "-f",
-            "--iscsi",
-            &format!("portal={portal},nop_interval=10,nop_count=3"),
-        ])
-        .stdin(Stdio::null())
-        .spawn()?;
-    let mut ready = false;
-    for _ in 0..50 {
-        if daemon.try_wait()?.is_some() {
-            anyhow::bail!("TGT exited; check portal and permissions");
-        }
-        if engine::show().is_ok() {
-            ready = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    ensure!(ready, "TGT failed to initialize");
-    engine::check_portal(portal)?;
+    let control = storage::control_lock()?;
+    lifecycle::begin(&store.db)?;
+    let mut supervisor =
+        health::Supervisor::start(&store, portal, lock.try_clone()?, control.try_clone()?)?;
     store.restore()?;
+    supervisor.heartbeat()?;
+    lifecycle::transition(&store.db, "recovering", "running")?;
+    store.events.send("started", 0, "-");
     let app = Arc::new(Mutex::new(App {
         store,
         images: images::Scan::default(),
+        integrity: None,
+        snapshot: None,
         optimizer: dedup::Optimizer::default(),
         idle: idle::Idle::default(),
         setup,
@@ -396,6 +491,9 @@ async fn main() -> Result<()> {
         next_login: Instant::now(),
         origin,
     }));
+    let (drain, done) = std::sync::mpsc::channel();
+    let monitored = app.clone();
+    let monitor = std::thread::Builder::new().spawn(move || supervisor.run(monitored, done))?;
     let router=Router::new().route("/api",post(api)).fallback_service(ServeDir::new("/app/web"))
         .layer(DefaultBodyLimit::max(4096))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")))
@@ -418,8 +516,11 @@ async fn main() -> Result<()> {
     let handle = axum_server::Handle::new();
     let stop = handle.clone();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let requested = stopping.clone();
     tokio::spawn(async move {
         tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}};
+        requested.store(true, Ordering::Release);
+        health::invalidate();
         stop.graceful_shutdown(Some(Duration::from_secs(12)));
         tokio::time::sleep(Duration::from_secs(30)).await;
         eprintln!(
@@ -439,13 +540,25 @@ async fn main() -> Result<()> {
         let mut guard = app
             .lock()
             .map_err(|_| anyhow::anyhow!("Lock unavailable"))?;
+        guard.images = images::Scan::default();
         guard.optimizer.finish(true);
+        if guard.finish_scan(true).is_err() {
+            eprintln!("Integrity check incomplete");
+        }
+        guard.store.events.send("shutdown", 0, "-");
     }
-    if daemon.try_wait()?.is_none() {
-        engine::drain()?;
-        daemon.wait()?;
+    drop(drain);
+    let drained = monitor
+        .join()
+        .map_err(|_| anyhow::anyhow!("Engine supervisor stopped"))??;
+    storage::clear_socket()?;
+    let guard = app
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Lock unavailable"))?;
+    if !drained {
+        guard.store.events.send("engine", 0, "-");
     }
-    storage::clear_socket()
+    lifecycle::finish(&guard.store, drained && stopping.load(Ordering::Acquire))
 }
 
 #[cfg(test)]

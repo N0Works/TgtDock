@@ -31,18 +31,35 @@ def receive(sock):
     return header, exact((length + 3) & ~3)[:length]
 
 
-def login(sock):
-    text = f'InitiatorName={client}\0SessionType=Normal\0TargetName={target}\0'.encode()
-    for _ in range(3):
+def login(sock, initiator=None, iqn=None, user=None, secret=None, *, tsih=0, cid=0, session=None):
+    def exchange(flags, text):
         req = bytearray(48)
-        req[:2] = b'\x43\x87'  # Operational negotiation -> full feature phase
+        req[:2] = bytes([0x43, flags])
         req[5:8] = len(text).to_bytes(3, 'big')
         req[8:14] = b'\x80\0\0\0\0\x01'
-        struct.pack_into('!III', req, 16, 1, 0, 1)
+        struct.pack_into('!H', req, 14, tsih)
+        struct.pack_into('!III', req, 16, 1, cid << 16, 1)
         sock.sendall(req + text + bytes(-len(text) % 4))
         h, data = receive(sock)
         assert h[0] == 0x23 and h[36:38] == b'\0\0', h.hex()
+        return h, data
+
+    text = f'InitiatorName={initiator or client}\0SessionType=Normal\0TargetName={iqn or target}\0'.encode()
+    if user:
+        import hashlib
+        exchange(0, text + b'AuthMethod=CHAP\0')
+        _, data = exchange(0, b'CHAP_A=5\0')
+        keys = dict(k.split(b'=', 1) for k in bytes(data).split(b'\0') if k)
+        challenge = bytes.fromhex(keys[b'CHAP_C'][2:].decode())
+        response = hashlib.md5(bytes([int(keys[b'CHAP_I'])]) + secret.encode() + challenge).hexdigest()
+        h, _ = exchange(0x81, f'CHAP_N={user}\0CHAP_R=0x{response}\0'.encode())
+        assert h[1] == 0x81
+        text = b''
+    for _ in range(3):
+        h, data = exchange(0x87, text)
         if h[1] == 0x87:
+            if session is not None:
+                session.tsih = int.from_bytes(h[14:16], 'big')
             return int.from_bytes(h[24:28], 'big') + 1
         text = b''.join(k + b'\0' for k in data.split(b'\0') if k and not k.startswith(b'TargetPortalGroupTag='))
     raise AssertionError('login did not transition')
@@ -210,6 +227,7 @@ def run(setting, probes=False):
         print('PASS: loopback read, sequence, idle and disconnect; setting', setting, 'probes', probes)
 
 
-for setting in (None, '0', 'true', '1'):
-    run(setting)
-run('0', probes=True)
+if __name__ == '__main__':
+    for setting in (None, '0', 'true', '1'):
+        run(setting)
+    run('0', probes=True)

@@ -29,8 +29,8 @@ pub enum Action {
 }
 
 // Include nanosecond change time: a same-size rewrite invalidates the scan too.
-type Stamp = (u64, u64, u64, i64, i64, i64, i64);
-fn stamp(m: &Metadata) -> Stamp {
+pub(crate) type Stamp = (u64, u64, u64, i64, i64, i64, i64);
+pub(crate) fn stamp(m: &Metadata) -> Stamp {
     (
         m.dev(),
         m.ino(),
@@ -107,6 +107,7 @@ fn inventory(store: &Store) -> Result<Inventory> {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("Backing store path: "))
         .collect();
+    let snapshots = crate::snapshot::protected(&store.db)?;
     let mut result = Inventory::default();
     for loc in &store.locations {
         let Ok(lock) = loc.locked_dir() else {
@@ -133,6 +134,7 @@ fn inventory(store: &Store) -> Result<Inventory> {
             let original = root.join(name);
             let owner = disks.iter().find(|d| d.path() == original);
             if !m.is_file()
+                || snapshots.contains(&(m.dev(), m.ino()))
                 || disks.iter().filter_map(|d| d.split.as_ref()).any(|layout| {
                     layout
                         .parts
@@ -261,6 +263,9 @@ pub struct Scan {
 impl Drop for Scan {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(job) = self.job.take() {
+            let _ = job.join();
+        }
     }
 }
 impl Scan {

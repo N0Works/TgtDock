@@ -50,6 +50,8 @@ static void td_release(struct bs_rdwr_info *r)
 	td_tracking(r, 0);
 	td_discard(r, 0);
 	free(r->parts);
+	if (r->dirfd >= 0)
+		close(r->dirfd);
 }
 
 static int td_attach(struct bs_rdwr_info *r, int fd, const char *path, uint64_t length)
@@ -154,6 +156,19 @@ static off_t td_seek(struct bs_rdwr_info *r, uint64_t offset, int whence)
 
 enum td_op { TD_READ, TD_WRITE, TD_UNMAP, TD_SYNC, TD_WILLNEED, TD_NOREUSE };
 
+static int td_failure(struct bs_rdwr_info *r, struct td_piece *p, enum td_op op, int error)
+{
+	static const char *const names[] = { "read", "write", "reclaim", "flush" };
+	const char *name = p ? strrchr(p->path, '/') : NULL;
+	const char *reason = !error ? "short" : error == ENOSPC || error == EDQUOT ? "space" :
+		error == EROFS ? "readonly" : error == EACCES || error == EPERM ? "denied" : "io";
+	if (op <= TD_SYNC && name && strspn(name + 1, "0123456789abcdef") == 32 &&
+	    (!strcmp(name + 33, ".raw") || !strcmp(name + 33, ".part")))
+		td_event(names[op], r->tid, name + 1, reason);
+	errno = error ? error : EIO;
+	return -1;
+}
+
 static int td_io(struct bs_rdwr_info *r, enum td_op op, void *buffer,
 		 uint64_t offset, uint64_t length)
 {
@@ -166,30 +181,28 @@ static int td_io(struct bs_rdwr_info *r, enum td_op op, void *buffer,
 	p = td_find(r, offset);
 	while (done < length) {
 		uint64_t pos = offset + done, local, n;
-		if (!p || (r->split && !td_valid(p))) {
-			errno = EIO;
-			return -1;
-		}
+		ssize_t rc;
+		if (!p || (r->split && !td_valid(p)))
+			return td_failure(r, p, op, EIO);
 		local = pos - p->start;
 		n = min_t(uint64_t, length - done, p->end - pos);
 		if (op == TD_WRITE || op == TD_UNMAP)
 			td_mark(p->dirty, local, n);
 		switch (op) {
 		case TD_READ:
-			if (pread(p->fd, (char *)buffer + done, n, local) != (ssize_t)n)
-				return -1;
-			break;
 		case TD_WRITE:
-			if (pwrite(p->fd, (char *)buffer + done, n, local) != (ssize_t)n)
-				return -1;
+			rc = op == TD_READ ? pread(p->fd, (char *)buffer + done, n, local) :
+				pwrite(p->fd, (char *)buffer + done, n, local);
+			if (rc != (ssize_t)n)
+				return td_failure(r, p, op, rc < 0 ? errno : 0);
 			break;
 		case TD_UNMAP:
 			if (unmap_file_region(p->fd, local, n))
-				return -1;
+				return td_failure(r, p, op, errno);
 			break;
 		case TD_SYNC:
 			if (fdatasync(p->fd))
-				return -1;
+				return td_failure(r, p, op, errno);
 			break;
 		default:
 			if (posix_fadvise(p->fd, local, n, op == TD_WILLNEED ? POSIX_FADV_WILLNEED : POSIX_FADV_NOREUSE))

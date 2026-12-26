@@ -8,7 +8,14 @@ export function loginIssue(password: string, setup?: { code: string; repeat: str
   if (setup && password !== setup.repeat) return "mismatch";
 }
 
-export function canCreate(l: { sparse: boolean; read_only: boolean; free: number | null }) {
-  // Match the server's minimum free space even when overcommit is accepted.
-  return l.sparse && !l.read_only && l.free !== null && l.free > 64 * 2 ** 20;
+type Capacity = { free: number | null; independent: boolean };
+
+export function splitBudget(selected: Capacity[], expected: number) {
+  if (!expected || selected.length !== expected || selected.some((l) => l.free === null)) return null;
+  const free = selected.map((l) => l.free!);
+  return selected.every((l) => l.independent) ? free.reduce((a, b) => a + b) : Math.min(...free);
+}
+
+export function canCreate(l: { sparse: boolean; read_only: boolean; free: number | null; pressure: string; release_only: boolean }) {
+  return l.sparse && !l.read_only && !l.release_only && l.pressure !== "critical" && l.free !== null && l.free > 64 * 2 ** 20;
 }
