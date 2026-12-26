@@ -54,7 +54,8 @@ struct App {
     optimizer: dedup::Optimizer,
     idle: idle::Idle,
     setup: Option<String>,
-    session: Option<(String, Instant)>,
+    web: Session,
+    desktop: Session,
     next_login: Instant,
     origin: String,
 }
@@ -66,6 +67,9 @@ enum Request {
     Login {
         password: String,
         code: Option<String>,
+    },
+    DesktopLogin {
+        password: String,
     },
     Logout,
     Dashboard,
@@ -104,7 +108,43 @@ enum Request {
     },
 }
 
-fn authenticated(headers: &HeaderMap, session: &Option<(String, Instant)>) -> bool {
+type Session = Option<(String, Instant)>;
+
+fn windows_client(web: &std::path::Path) -> bool {
+    let downloads = web.join("downloads/windows");
+    [
+        "Portable-x64.exe",
+        "Setup-x64.exe",
+        "Notices.txt",
+        "SHA256SUMS.txt",
+    ]
+    .iter()
+    .all(|suffix| {
+        downloads
+            .join(format!("TgtDock-Client-{suffix}"))
+            .metadata()
+            .is_ok_and(|file| file.is_file() && file.len() > 0)
+    })
+}
+
+fn desktop_allowed(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::Status
+            | Request::Logout
+            | Request::Dashboard
+            | Request::Change {
+                request: Action::Create { .. }
+                    | Action::Publish { .. }
+                    | Action::Grow {
+                        overcommit: false,
+                        ..
+                    }
+            }
+    )
+}
+
+fn authenticated(headers: &HeaderMap, session: &Session) -> bool {
     let Some((token, expiry)) = session else {
         return false;
     };
@@ -189,12 +229,26 @@ impl App {
         if self.store.stopping.load(Ordering::Acquire) {
             return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Service stopping"));
         }
-        let logged = authenticated(&headers, &self.session);
+        let web = authenticated(&headers, &self.web);
+        let desktop = authenticated(&headers, &self.desktop);
+        let logged = web || desktop;
+        let desktop_login = matches!(req, Request::DesktopLogin { .. });
+        if desktop_login && self.setup.is_some() {
+            return Ok(error(
+                StatusCode::FORBIDDEN,
+                "Complete setup in the dashboard",
+            ));
+        }
         match req {
-            Request::Status => {
-                Ok(Json(json!({"setup":self.setup.is_some(),"logged":logged})).into_response())
-            }
-            Request::Login { password, code } => {
+            Request::Status => Ok(Json(json!({"setup":self.setup.is_some(),"logged":logged,
+                    "windows_client":windows_client(std::path::Path::new("/app/web"))}))
+            .into_response()),
+            Request::Login { .. } | Request::DesktopLogin { .. } => {
+                let (password, code) = match req {
+                    Request::Login { password, code } => (password, code),
+                    Request::DesktopLogin { password } => (password, None),
+                    _ => unreachable!(),
+                };
                 if self.next_login > Instant::now() {
                     return Ok(error(
                         StatusCode::TOO_MANY_REQUESTS,
@@ -253,14 +307,26 @@ impl App {
                     }
                 }
                 let key = token();
-                self.images = images::Scan::default();
-                self.session = Some((key.clone(), Instant::now() + Duration::from_secs(3600)));
+                let session = Some((key.clone(), Instant::now() + Duration::from_secs(3600)));
+                if desktop_login {
+                    self.desktop = session;
+                } else {
+                    self.images = images::Scan::default();
+                    self.web = session;
+                }
                 Ok(cookie(&key, 3600))
             }
             _ if !logged => Ok(error(StatusCode::UNAUTHORIZED, "Sign in again")),
+            _ if !web && !desktop_allowed(&req) => {
+                Ok(error(StatusCode::FORBIDDEN, "Use the dashboard"))
+            }
             Request::Logout => {
-                self.images = images::Scan::default();
-                self.session = None;
+                if web {
+                    self.images = images::Scan::default();
+                    self.web = None;
+                } else {
+                    self.desktop = None;
+                }
                 Ok(cookie("", 0))
             }
             Request::Dashboard => {
@@ -487,7 +553,8 @@ async fn serve() -> Result<()> {
         optimizer: dedup::Optimizer::default(),
         idle: idle::Idle::default(),
         setup,
-        session: None,
+        web: None,
+        desktop: None,
         next_login: Instant::now(),
         origin,
     }));
@@ -574,6 +641,57 @@ mod tests {
             "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD"
         );
         assert!(certificate_fingerprint(b"not a certificate").is_err());
+    }
+
+    #[test]
+    fn advertises_only_complete_client_bundles() {
+        let web = tempfile::tempdir().unwrap();
+        let dir = web.path().join("downloads/windows");
+        fs::create_dir_all(&dir).unwrap();
+        for suffix in [
+            "Setup-x64.exe",
+            "Portable-x64.exe",
+            "Notices.txt",
+            "SHA256SUMS.txt",
+        ] {
+            assert!(!windows_client(web.path()));
+            fs::write(dir.join(format!("TgtDock-Client-{suffix}")), b"fixture").unwrap();
+        }
+        assert!(windows_client(web.path()));
+        fs::write(dir.join("TgtDock-Client-Setup-x64.exe"), b"").unwrap();
+        assert!(!windows_client(web.path()));
+    }
+
+    #[test]
+    fn desktop_session_is_independent_and_restricted() {
+        let web = Some(("web".into(), Instant::now() + Duration::from_secs(60)));
+        let mut desktop = Some(("app".into(), Instant::now() + Duration::from_secs(60)));
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_static("__Host-td=app"));
+        assert!(authenticated(&headers, &desktop));
+        assert!(!authenticated(&headers, &web));
+        desktop.take();
+        assert!(!authenticated(&headers, &desktop));
+        headers.insert(header::COOKIE, HeaderValue::from_static("__Host-td=web"));
+        assert!(authenticated(&headers, &web));
+        assert!(desktop_allowed(&Request::Dashboard));
+        assert!(desktop_allowed(&Request::Change {
+            request: Action::Publish { id: 1 }
+        }));
+        assert!(!desktop_allowed(&Request::Change {
+            request: Action::Unpublish { id: 1 }
+        }));
+        for overcommit in [false, true] {
+            let req = Request::Change {
+                request: Action::Grow {
+                    id: 1,
+                    gib: 12,
+                    overcommit,
+                },
+            };
+            assert_eq!(desktop_allowed(&req), !overcommit);
+        }
+        assert!(!desktop_allowed(&Request::Images));
     }
 
     #[test]

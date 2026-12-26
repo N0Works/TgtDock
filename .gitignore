@@ -1,4 +1,5 @@
 /target/
+/client/target/
 /web/node_modules/
 /web/dist/
 /.impeccable/
