@@ -8,7 +8,7 @@ trap 'if [[ -n ${id:-} ]]; then docker rm "$id" >/dev/null; fi; rm -rf "$work"' 
 id=$(docker create "$sources" /unused)
 docker cp "$id":/. "$work/"
 (cd "$work/debian" && sha256sum --quiet -c SHA256SUMS)
-for file in Dockerfile Cargo.lock web/package-lock.json docker/tgt.patch docker/td_*.h; do
+for file in Dockerfile Cargo.lock web/package-lock.json client/Cargo.lock client/installer.nsi client/package.ps1 docker/tgt.patch docker/td_*.h; do
   cmp "$file" "$work/tgtdock/$file"
 done
 printf '%s  %s\n' f84ad111ea6f20f36311469b42c4afd913f02fdd842ea2d7f5f1ff31d9da15be "$work/tgtdock/tgt.tar.gz" | sha256sum -c -
@@ -26,6 +26,8 @@ inspect=(docker run --rm --network=none --cap-drop=ALL --entrypoint sh "$runtime
   test -x /app/tgtdock
   test -x /usr/local/sbin/tgtd
   test -s /app/web/index.html
+  cd /app/web/downloads/windows
+  sha256sum --quiet -c TgtDock-Client-SHA256SUMS.txt >&2
 ' | (cd "$work/tgtdock" && sha256sum -c -)
 "${inspect[@]}" 'cat /usr/share/doc/tgtdock/rust/packages.tsv' | awk -F '\t' '{print $1 "-" $2 ".crate"}' | LC_ALL=C sort > "$work/expected"
 (cd "$work/crates" && printf '%s\n' *.crate | LC_ALL=C sort) | cmp - "$work/expected"

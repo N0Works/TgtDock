@@ -85,8 +85,13 @@ COPY LICENSES/ /tgtdock/LICENSES/
 COPY src/ /tgtdock/src/
 COPY docker/ /tgtdock/docker/
 COPY web/ /tgtdock/web/
+COPY client/ /tgtdock/client/
+
+FROM base AS client-files
+RUN --mount=type=bind,target=/input sh /input/docker/bundle-windows.sh /input/dist /downloads
 
 FROM api AS runtime
+COPY --from=client-files /downloads/ /app/web/downloads/windows/
 COPY --from=rust-notices /notices/ /usr/share/doc/tgtdock/rust/
 COPY --from=web-build /web/dist /app/web
 COPY --from=tgt-build /tgt/tgt.tar.gz /usr/share/doc/tgtdock/

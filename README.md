@@ -163,10 +163,16 @@ Use ASCII letters, digits, `_` or `-` for the name. `default` is reserved.
 <summary>Change languages or start TgtDock automatically</summary>
 
 - Choose **English** or **한국어** on the setup or sign-in screen or in the dashboard header. Korean is the initial choice only when it is the browser’s primary language. A manual choice persists per browser and management address unless local storage is blocked.
-- One administrator session can be active at a time. It expires after one hour.
+- The dashboard and the [optional Windows client preview](client/README.md) each have one independent session. Signing in again replaces only that kind of session. Both expire after one hour or a server restart.
 - On Unraid, **Docker → Autostart** starts the container with Docker, not the array. If the array does not start automatically after a host reboot, check the disk assignments and start the array in **Main**. Verify the storage mappings and published targets before reconnecting. In the [host reboot test](docs/validation.md#planned-unraid-host-reboot), both targets returned automatically after array start. Windows needed a manual login after explicit logout.
 
 </details>
+
+### Optional Windows x64 app
+
+On a server with the Windows preview bundle, verify the HTTPS fingerprint **before downloading**. Choose the installer or portable EXE on the login page. The installer adds a per-user Start menu shortcut. The portable build requires no installation. Both use the Windows iSCSI initiator and the same [desktop workflow](client/README.md). Older servers without desktop login still work with the manual instructions below.
+
+**Expand disk** changes the server capacity, not the Windows volume. Enter the new total GiB. For RAW, disconnect and unpublish first. For a connected split disk, choose **Check Windows disk** before expansion (experimental). The app does not format or resize Windows partitions.
 
 ## Create your first disk
 

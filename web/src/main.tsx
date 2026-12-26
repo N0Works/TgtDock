@@ -77,7 +77,7 @@ type Data = {
   locations: Location[];
   disks: Disk[];
 };
-type Status = { setup: boolean; logged: boolean };
+type Status = { setup: boolean; logged: boolean; windows_client?: boolean };
 type Change = Record<string, unknown>;
 const GiB = 2 ** 30;
 function label(labels: Record<string, string>, key: string, fallback: string) {
@@ -106,7 +106,7 @@ function Brand() {
     </strong>
   );
 }
-function Login({ setup }: { setup: boolean }) {
+function Login({ setup, windows_client }: Status) {
   const { t, errorText } = useI18n();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -174,6 +174,19 @@ function Login({ setup }: { setup: boolean }) {
           {setup ? t.createAdmin : t.signIn}
         </button>
       </form>
+      {windows_client && (
+        <section className="downloads" aria-labelledby="client-title">
+          <h2 id="client-title">TgtDock Client <small>Windows x64</small></h2>
+          <div>
+            <a download href="/downloads/windows/TgtDock-Client-Setup-x64.exe">{t.installer}</a>
+            <a download href="/downloads/windows/TgtDock-Client-Portable-x64.exe">{t.portable}</a>
+          </div>
+          <div>
+            <a download href="/downloads/windows/TgtDock-Client-SHA256SUMS.txt">SHA-256</a>
+            <a href="/downloads/windows/TgtDock-Client-Notices.txt" target="_blank" rel="noopener noreferrer">{t.clientNotices}</a>
+          </div>
+        </section>
+      )}
     </main>
   );
 }
@@ -1311,6 +1324,6 @@ function App() {
       </main>
     );
   if (!status) return <main>{t.loading}</main>;
-  return status.logged ? <Dashboard /> : <Login setup={status.setup} />;
+  return status.logged ? <Dashboard /> : <Login {...status} />;
 }
 createRoot(document.getElementById("root")!).render(<LanguageProvider><App /></LanguageProvider>);

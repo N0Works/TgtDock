@@ -29,6 +29,10 @@ make -C usr -j4 tgtd tgtadm
 
 Keep the corresponding source, build instructions and notices with any redistribution of these binaries. If you modify the build, update the distributed sources and dated change notices too.
 
+## Windows desktop preview
+
+The optional client uses GPUI, gpui-component and their Windows dependencies. `client/notices.py` collects the locked Windows dependency inventory and available license texts into `TgtDock-Client-Notices.txt`. Keep this file with the portable executable. The NSIS installer includes the same notices. The Windows build is separate from the Linux Rust graph below. The matching source image includes `client/` with its own lockfile, source, tests and packaging scripts. Review third-party distribution terms before public release.
+
 ## Dashboard dependencies
 
 - React, React DOM and Scheduler: [MIT, Meta Platforms, Inc. and affiliates](LICENSES/React-MIT.txt).

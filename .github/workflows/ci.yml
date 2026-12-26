@@ -71,13 +71,49 @@ jobs:
         shell: pwsh
         run: ./windows/test.ps1
 
+  windows-client:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the GPUI client without live storage
+        working-directory: client
+        shell: pwsh
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --release --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked
+      - name: Package the Windows client
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --version=3.11 -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./client/package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-client
+          path: dist/TgtDock-Client-*
+          if-no-files-found: error
+
   container:
+    needs: windows-client
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-client
+          path: dist
+          digest-mismatch: error
       - name: Test TGT and the API on isolated loopback
         run: |
           docker build --target engine-test -t tgtdock:engine-test .
@@ -87,8 +123,11 @@ jobs:
             tgtdock:api-test /read-pulse-test.py
           docker run --rm --network=none --cap-drop=ALL \
             --tmpfs /config:uid=99,gid=100 --tmpfs /disks:uid=99,gid=100,size=96m tgtdock:api-test
-      - name: Build the runtime without publishing it
-        run: docker build -t tgtdock:ci .
+      - name: Build the runtime and verify the packaged downloads
+        run: |
+          docker build -t tgtdock:ci .
+          docker run --rm --network=none --cap-drop=ALL --entrypoint sh tgtdock:ci -ec \
+            'cd /app/web/downloads/windows && sha256sum -c TgtDock-Client-SHA256SUMS.txt'
       - name: Check the source image on main
         if: github.ref == 'refs/heads/main'
         run: |
@@ -97,7 +136,7 @@ jobs:
 
   publish:
     if: github.repository == 'N0Works/TgtDock' && github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
-    needs: [server, dashboard, windows-helper, container]
+    needs: [server, dashboard, windows-helper, windows-client, container]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: dockerhub
@@ -107,6 +146,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-client
+          path: dist
+          digest-mismatch: error
       - name: Require a version tag on main and verify both images
         run: |
           set -euo pipefail

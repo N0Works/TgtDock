@@ -930,6 +930,18 @@ Record sparse creation, host hole punching, and Windows end-to-end reclaim as th
 - Check logs, process arguments, persisted configuration permissions, and API responses for exposed secrets. Do not retain raw credential-bearing output as evidence.
 - Test invalid names, path traversal, symlink escapes, duplicate storage identities, and simultaneous conflicting operations. Only managed test images may change.
 
+## Windows desktop preview checks
+
+Development checks must use synthetic inputs, loopback test services and temporary files only. Run Linux server tests and Clippy plus Windows client tests and the locked portable build. Exercise independent web/desktop expiration and logout, denied desktop operations, bad certificate, malformed data, conflicting ports, open volumes, unknown states and partial success. Never use an existing iSCSI service or disk as a test fixture.
+
+Only with separate approval: in a disposable Windows VM without host disks or shared folders and with a dedicated test server, verify both languages, enrollment refusal, pin mismatch, missing CHAP, RAW creation and publication, scoped login and opt-in reboot login. Verify IQN, portal, LUN and serial, busy refusal, nonforced release on both sides, and continued I/O after app exit. Check a sibling target is untouched. Do not claim live support from unit tests.
+
+### Windows distribution and growth
+
+- Test `change/grow` with increasing total GiB, overcommit denied, published RAW denied, published/connected split eligible, and uncertain or stale selections rejected. On a disposable VM separately verify a connected split session before and after growth; verify the partition is unchanged. Do not use the current host as a live test client.
+- Build both Windows packages, compare the embedded EXE and notices with their loose counterparts, and verify the manifest. Test the bundle step with no bundle, partial inputs, an edited artifact and a complete set. Check download links before login in both locales and verify the four responses against the build outputs. In an isolated Docker runtime check the same files under `/app/web/downloads/windows` as the runtime UID. On a disposable VM verify install, shortcut, upgrade and removal without storage or session changes.
+- Local preview evidence: the synthetic HTTPS transaction, growth eligibility and mock session tests passed. The unexecuted NSIS payload matched the portable EXE and notices. The bundle script accepted the complete and absent sets and rejected partial or modified files. A loopback dashboard fixture served the production web build and four matching downloads in the Korean/English UI check. This is not evidence of Docker execution, live storage, a signed release or successful installation.
+
 ## Windows references
 
 - [Microsoft: Thin provisioning and SCSI UNMAP](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/thin-provisioning)
