@@ -8,7 +8,7 @@ trap 'if [[ -n ${id:-} ]]; then docker rm "$id" >/dev/null; fi; rm -rf "$work"' 
 id=$(docker create "$sources" /unused)
 docker cp "$id":/. "$work/"
 (cd "$work/debian" && sha256sum --quiet -c SHA256SUMS)
-for file in Dockerfile Cargo.lock web/package-lock.json client/Cargo.lock client/installer.nsi client/package.ps1 docker/tgt.patch docker/td_*.h; do
+for file in Dockerfile Cargo.lock web/package-lock.json client/Cargo.lock client/build.rs client/src/client.rc client/src/icon.ico client/installer.nsi client/package.ps1 docker/tgt.patch docker/td_*.h; do
   cmp "$file" "$work/tgtdock/$file"
 done
 printf '%s  %s\n' f84ad111ea6f20f36311469b42c4afd913f02fdd842ea2d7f5f1ff31d9da15be "$work/tgtdock/tgt.tar.gz" | sha256sum -c -

@@ -170,7 +170,9 @@ Use ASCII letters, digits, `_` or `-` for the name. `default` is reserved.
 
 ### Optional Windows x64 app
 
-On a server with the Windows preview bundle, verify the HTTPS fingerprint **before downloading**. Choose the installer or portable EXE on the login page. The installer adds a per-user Start menu shortcut. The portable build requires no installation. Both use the Windows iSCSI initiator and the same [desktop workflow](client/README.md). Older servers without desktop login still work with the manual instructions below.
+On a server with the Windows preview bundle, verify the HTTPS fingerprint **before downloading**. Choose the installer or portable EXE on the login page. Both request administrator privileges at launch. The installer offers English and Korean and adds a per-user Start menu shortcut. The finish page also offers a desktop shortcut.
+
+The app searches the local network when it opens. Choose **Select server** or enter the address and port manually. TgtDock advertises its management endpoint via mDNS (UDP 5353) on the management interface. **Registered portal** entries come from Windows and assume management port 8326. Check the address and certificate fingerprint before signing in. See the [desktop workflow](client/README.md). Older servers without desktop login still work with the manual instructions below.
 
 **Expand disk** changes the server capacity, not the Windows volume. Enter the new total GiB. For RAW, disconnect and unpublish first. For a connected split disk, choose **Check Windows disk** before expansion (experimental). The app does not format or resize Windows partitions.
 

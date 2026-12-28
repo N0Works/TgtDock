@@ -1,5 +1,6 @@
 use crate::{
     api::{Api, Dashboard, Disk},
+    discovery::{self, Candidate},
     initiator::{self, Device},
 };
 use anyhow::{Context as _, Result};
@@ -9,6 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     input::{Input, InputState},
+    menu::{DropdownMenu, PopupMenuItem},
 };
 use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -82,6 +84,8 @@ enum Page {
 type Field = Entity<InputState>;
 struct Client {
     ko: bool,
+    searching: bool,
+    candidates: Vec<Candidate>,
     host: Field,
     port: Field,
     pin: Field,
@@ -125,10 +129,12 @@ impl Client {
                     .masked(masked)
             })
         };
-        Self {
+        let mut client = Self {
             ko: true,
+            searching: false,
+            candidates: vec![],
             host: field("", "192.168.0.100", false),
-            port: field("8326", "", false),
+            port: field(&discovery::DEFAULT_PORT.to_string(), "", false),
             pin: field("", "SHA-256", false),
             password: field("", "", true),
             chap: field("", "", true),
@@ -142,7 +148,9 @@ impl Client {
             error: String::new(),
             server: None,
             page: Page::Inventory,
-        }
+        };
+        client.search(cx);
+        client
     }
     fn t(&self, ko: &'static str, en: &'static str) -> &'static str {
         if self.ko { ko } else { en }
@@ -252,8 +260,102 @@ impl Client {
             Ok((Some(Server::load(api)?), Page::Inventory))
         });
     }
+    fn search(&mut self, cx: &mut Context<Self>) {
+        if self.searching {
+            return;
+        }
+        self.searching = true;
+        let task = cx
+            .background_executor()
+            .spawn(async { discovery::search() });
+        cx.spawn(async move |this, cx| {
+            let candidates = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.candidates = candidates;
+                s.searching = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn select_server(
+        &mut self,
+        address: SocketAddrV4,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = address.ip().to_string();
+        let port = address.port().to_string();
+        if self.busy
+            || self.server.is_some()
+            || self.searching
+            || (self.host.read(cx).value().as_ref() == host
+                && self.port.read(cx).value().as_ref() == port)
+        {
+            return;
+        }
+        self.password
+            .update(cx, |v, cx| v.set_value("", window, cx));
+        self.pin.update(cx, |v, cx| v.set_value("", window, cx));
+        self.host.update(cx, |v, cx| v.set_value(host, window, cx));
+        self.port.update(cx, |v, cx| v.set_value(port, window, cx));
+        self.error.clear();
+        cx.notify();
+    }
+    fn servers(&self, cx: &Context<Self>) -> Div {
+        let mut bar = row().justify_between();
+        if self.searching {
+            bar = bar.child(hint(self.t("서버 찾는 중…", "Looking for servers…")));
+        } else if self.candidates.is_empty() {
+            bar = bar.child(hint(self.t("검색된 서버가 없습니다.", "No servers found.")));
+        } else {
+            let this = cx.entity().downgrade();
+            let candidates = self.candidates.clone();
+            let portal = self.t("등록된 포털", "Registered portal");
+            bar = bar.child(
+                Button::new("servers")
+                    .label(format!(
+                        "{} ({}) ▾",
+                        self.t("서버 선택", "Select server"),
+                        candidates.len()
+                    ))
+                    .disabled(self.busy)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for &candidate in &candidates {
+                            let this = this.clone();
+                            let address = candidate.address;
+                            let source = if candidate.advertised {
+                                "TgtDock"
+                            } else {
+                                portal
+                            };
+                            menu = menu.item(
+                                PopupMenuItem::new(format!("{source} · {address}")).on_click(
+                                    move |_, window, cx| {
+                                        let _ = this.update(cx, |s, cx| {
+                                            s.select_server(address, window, cx);
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        }
+        bar.child(
+            self.button(
+                "search",
+                self.t("다시 찾기", "Search again"),
+                cx,
+                |s, _, cx| s.search(cx),
+            )
+            .disabled(self.busy || self.searching),
+        )
+    }
     fn login(&self, cx: &Context<Self>) -> Div {
         column().w_full().max_w(px(475.)).gap_5().child(heading(self.t("서버 로그인","Sign in to server")))
+            .child(self.servers(cx))
             .child(row().child(self.field(self.t("서버 IPv4 주소","Server IPv4"),&self.host).flex_basis(px(200.)))
                 .child(self.field(self.t("관리 포트","Web port"),&self.port)))
             .child(self.field(self.t("관리자 비밀번호","Administrator password"),&self.password))

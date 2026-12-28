@@ -29,6 +29,7 @@ The [installation examples](../README.md#install-with-docker) use existing bind 
 | Privileged | Off | Required. Do not mount host devices, the Docker socket, or host configuration filesystems. |
 | Network | Host | Bind only to configured local IPv4 addresses. |
 | Management port | TCP `8326` | Configurable. Use the actual management address and port for browser access. |
+| Local discovery | mDNS, UDP `5353` | Advertise `_tgtdock._tcp.local.` on the management interface. Discovery is optional for login and disk I/O. |
 | iSCSI portal | TCP `3260` | Configurable. Display the address and port the client should use. |
 | Configuration | `/srv/tgtdock/config` → `/config` | Persistent application metadata and protected credentials, never disk contents. |
 | Disk storage | `/srv/tgtdock/disks` → `/disks` | Required read/write bind mount for the default location. |
@@ -176,6 +177,12 @@ Use `snapshot` with `request` containing `id` and `action` (`create`, `verify`, 
 - After successful creation, select the named disk from a fresh dashboard response. Keep the panel open on successful publication. While waiting, show instructions for the selected client. The Windows guide has separate copy actions for portal address, port, target and CHAP username. Between Connect and Advanced, explain how to add the connection to Favorite Targets for optional automatic reconnection at startup. A verified live session changes the guidance to disk identification and protection of existing data. Never infer a formatted or mounted volume from a session.
 
 ## Optional Windows desktop preview
+
+Both Windows executables use the same client binary with an embedded icon and a `requireAdministrator` manifest. Let Windows handle elevation before application startup. The per-user installer itself runs as the current user, offers English and Korean, remembers the language for removal and offers a desktop shortcut on the finish page. Do not overwrite a pre-existing desktop link.
+
+Advertise the management IPv4 address and configured HTTPS port via DNS-SD on the management interface only. Exclude loopback, disk metadata, credentials and certificate pins. Failure to advertise must not block service startup. Withdraw the advertisement on normal shutdown.
+
+Search automatically at client startup and on request. Browse for three seconds on active non-loopback, non-point-to-point IPv4 networks. Show distinct on-link management endpoints and label registered IPv4 SendTargets portals as unverified hints using port 8326 when no advertisement matches the IP. Do not register, refresh or log in to a portal during search. Never overwrite manual input on search completion. Explicit selection fills the address and port and clears the password and pin when changing endpoints. Keep manual entry available and apply the usual TLS and login checks.
 
 The optional Windows x64 GPUI client (portable or per-user NSIS install) is separate from the dashboard. Never require it for disk I/O. Desktop login uses `POST /api` with `op: desktoplogin`, the administrator password and the same HTTPS origin and header checks. Require prior enrollment. Keep independent web and desktop cookies in their respective clients. A desktop session can inspect status and dashboard, create and publish, grow without overcommit or log itself out; no cleanup, unpublish or other management actions. Do not fall back to web login on older servers.
 

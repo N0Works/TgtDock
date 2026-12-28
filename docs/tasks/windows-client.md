@@ -30,6 +30,12 @@
 - [x] **3.3** Wire the login links and checked package bundle into the Docker release workflow.
 - [ ] **3.A** Verify artifacts and login downloads in an isolated runtime image; verify install and uninstall only on a disposable Windows system.
 
+## TASK 4. Windows startup and local discovery
+
+- [x] **4.1** Embed the multi-size application icon, require elevation and package the same executable with Korean and English setup, uninstall and an optional desktop shortcut.
+- [x] **4.2** Add management-interface mDNS advertisement, automatic search, explicit selection and registered portal hints. Preserve manual login and pin verification.
+- [ ] **4.A** Run the [Windows launch and LAN discovery checks](../validation.md#windows-launch-and-lan-discovery) on disposable Windows and Docker hosts.
+
 ## Resume
 
-2.A and 3.A need a disposable Windows VM and isolated Docker engine. Local Docker Desktop is unavailable. No live iSCSI operations, installed disk changes or deployment. Linux desktop is out of scope.
+2.A, 3.A and 4.A need a disposable Windows VM and isolated Docker engine. No live iSCSI operations, installed disk changes or deployment. Linux desktop is out of scope.

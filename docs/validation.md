@@ -4,6 +4,14 @@
 
 Record the host OS, Docker, TGT and client versions, container image digest, runtime UID/GID and capabilities, network mode, backing filesystem, mapping type and any storage migration policy. For each check record the expected and observed results, a UTC timestamp, and pass, fail, or not tested. Redact secrets and personal identifiers.
 
+## Windows launch and LAN discovery
+
+**2026-12-28T23:50:42Z — local build and isolated search only.** Windows release tests passed (7), as did the Linux suite (28 passed, disposable Btrfs test skipped) and Clippy on both platforms. A Linux test harness used the server publisher and client browse and merge functions in an isolated network namespace with two virtual interfaces. It found the custom port, deduplicated the matching portal and retained a separate portal hint. This excludes Windows portal enumeration. The local NSIS build reported two installer and two uninstaller language tables. Extracted client and notice bytes matched the portable bundle. PE inspection confirmed ten icon sizes and the client elevation manifest. The following live checks remain open.
+
+1. Build the Windows package. Inspect the portable PE for the administrator manifest and icon group 1. Verify the installer icon and bundle checksums. On a disposable Windows VM, test both languages, both desktop shortcut choices, an existing same-name link, uninstall language and shortcut removal. Verify that the installed executable matches the portable SHA-256 and both prompt from a non-elevated shell. Cancel elevation and confirm no application starts.
+2. On an isolated LAN, start a test server with a custom web port and two interfaces. Check that only the management network receives the DNS-SD record. Check withdrawal on shutdown. With multicast unavailable, check that HTTPS and manual login remain available.
+3. Test startup and repeat search with duplicate advertisements, two servers, a registered portal with no advertisement, and no results. Confirm that search leaves typed text alone, changing the selected endpoint clears secrets and a wrong pin prevents credential submission. Compare portal and session lists before and after search. Do not use active disks.
+
 ## Release readiness after the eleven trials
 
 **Recommendation: keep the disposable-data preview. Do not promote this build to stable.** The [preview checklist](tasks/initial-release.md) covers specific workflows, not every host or failure mode. Unraid was one field test environment. The [local builds](#local-candidate-pair) and [GUI trial](#candidate-gui-trial) are distinct from the operating installation.

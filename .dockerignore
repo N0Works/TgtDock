@@ -13,6 +13,7 @@
 !web/public/guide/*.png
 !client/Cargo.toml
 !client/Cargo.lock
+!client/build.rs
 !client/rust-toolchain.toml
 !client/src/**
 !client/tests/**

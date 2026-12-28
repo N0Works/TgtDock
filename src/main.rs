@@ -1,4 +1,5 @@
 mod dedup;
+mod discovery;
 mod disks;
 mod engine;
 mod events;
@@ -594,6 +595,7 @@ async fn serve() -> Result<()> {
             "Warning: shutdown still pending after 30s. Disconnect iSCSI clients cleanly. Docker may force-stop the container at its stop timeout, risking data loss."
         );
     });
+    let _advertisement = discovery::advertise(web);
     println!("TgtDock listening on https://{web}; portal {portal}");
     axum_server::from_tcp_rustls(listener, tls)?
         .handle(handle)

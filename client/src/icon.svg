@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="case" x2=".32" y2="1">
+      <stop stop-color="#0a9988"/>
+      <stop offset="1" stop-color="#004b49"/>
+    </linearGradient>
+    <linearGradient id="bay" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#c4f3eb"/>
+    </linearGradient>
+    <g id="drive">
+      <rect width="176" height="57" y="6" rx="16" fill="#003e41"/>
+      <rect width="176" height="57" rx="16" fill="url(#bay)"/>
+      <rect x="18" y="22" width="79" height="13" rx="6.5" fill="#064d50"/>
+      <circle cx="143" cy="28.5" r="15" fill="#005452"/>
+      <circle cx="143" cy="28.5" r="8" fill="#a1ff6a"/>
+    </g>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="56" fill="url(#case)"/>
+  <path d="M40 74 63 45Q68 38 80 38h96q12 0 17 7l23 29" fill="#82d8cd"/>
+  <use href="#drive" x="40" y="60"/>
+  <use href="#drive" x="40" y="136"/>
+</svg>
