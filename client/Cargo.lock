@@ -5724,6 +5724,7 @@ name = "tgtdock-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "embed-resource",
  "gpui",
  "gpui-component",
@@ -5738,6 +5739,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 

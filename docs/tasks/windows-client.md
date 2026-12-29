@@ -38,4 +38,6 @@
 
 ## Resume
 
+The redesigned client has synthetic GPUI coverage for Korean and English at default and minimum window sizes. Include keyboard navigation, high DPI, installer language inheritance and saved language selection in the disposable Windows checks. Synthetic renders do not close the live acceptance items.
+
 2.A, 3.A and 4.A need a disposable Windows VM and isolated Docker engine. No live iSCSI operations, installed disk changes or deployment. Linux desktop is out of scope.

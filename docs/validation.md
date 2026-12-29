@@ -940,11 +940,15 @@ Record sparse creation, host hole punching, and Windows end-to-end reclaim as th
 
 ## Windows desktop preview checks
 
+Render the production GPUI views with synthetic endpoints, disks and Windows devices in both languages at 790 × 650 and 650 × 490. Cover discovery, first use and rejected login, empty inventory, unknown PC, foreign PC, unavailable storage, a 48-character wide name, multiple storage locations, creation and connection failures, CHAP, connected versus verified devices, persistent disconnect, expansion input, edit, confirmation and completion. Check that fields scroll separately from actions, that a failed connection after creation reports the affected disk and that no further mutation is offered before refresh. Exercise the rendered controls with keyboard and high DPI separately on a disposable Windows system.
+
 Development checks must use synthetic inputs, loopback test services and temporary files only. Run Linux server tests and Clippy plus Windows client tests and the locked portable build. Exercise independent web/desktop expiration and logout, denied desktop operations, bad certificate, malformed data, conflicting ports, open volumes, unknown states and partial success. Never use an existing iSCSI service or disk as a test fixture.
 
 Only with separate approval: in a disposable Windows VM without host disks or shared folders and with a dedicated test server, verify both languages, enrollment refusal, pin mismatch, missing CHAP, RAW creation and publication, scoped login and opt-in reboot login. Verify IQN, portal, LUN and serial, busy refusal, nonforced release on both sides, and continued I/O after app exit. Check a sibling target is untouched. Do not claim live support from unit tests.
 
 ### Windows distribution and growth
+
+- With a synthetic successful create response, fail the very first connection check. The UI must retain the disk name and creation result and require refresh. Confirm the experimental label on details, input and confirmation for both waiting and connected split disks. Only connected disks should mention preserving a session.
 
 - Test `change/grow` with increasing total GiB, overcommit denied, published RAW denied, published/connected split eligible, and uncertain or stale selections rejected. On a disposable VM separately verify a connected split session before and after growth; verify the partition is unchanged. Do not use the current host as a live test client.
 - Build both Windows packages, compare the embedded EXE and notices with their loose counterparts, and verify the manifest. Test the bundle step with no bundle, partial inputs, an edited artifact and a complete set. Check download links before login in both locales and verify the four responses against the build outputs. In an isolated Docker runtime check the same files under `/app/web/downloads/windows` as the runtime UID. On a disposable VM verify install, shortcut, upgrade and removal without storage or session changes.

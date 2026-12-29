@@ -31,13 +31,15 @@ pub struct Split {
 }
 
 impl Disk {
+    pub fn experimental_growth(&self) -> bool {
+        self.split.is_some() && matches!(self.state.as_str(), "published" | "connected")
+    }
+
     pub fn can_grow(&self) -> bool {
         self.size > 0
             && self.size.is_multiple_of(1 << 30)
             && self.size < 65536 << 30
-            && (self.state == "offline"
-                || (self.split.is_some()
-                    && matches!(self.state.as_str(), "published" | "connected")))
+            && (self.state == "offline" || self.experimental_growth())
     }
 
     pub fn check_growth(&self, gib: u64) -> Result<()> {
@@ -135,11 +137,11 @@ fn saved(entry: &Entry) -> Result<Option<String>> {
     }
 }
 
-fn normalize(pin: &str) -> Result<String> {
+pub fn normalize(pin: &str) -> Result<String> {
     let hex = pin.trim().replace(':', "").to_ascii_lowercase();
     ensure!(
         hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
-        "pin"
+        "pin_format"
     );
     Ok(hex)
 }
@@ -156,6 +158,18 @@ fn client() -> reqwest::blocking::ClientBuilder {
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(30))
+}
+
+fn check_response(code: StatusCode, signed_in: bool) -> Result<()> {
+    match code {
+        StatusCode::OK => Ok(()),
+        StatusCode::UNAUTHORIZED if signed_in => bail!("expired"),
+        StatusCode::UNAUTHORIZED => bail!("login"),
+        StatusCode::FORBIDDEN => bail!("forbidden"),
+        StatusCode::TOO_MANY_REQUESTS => bail!("limited"),
+        StatusCode::UNPROCESSABLE_ENTITY if !signed_in => bail!("version"),
+        _ => bail!("server"),
+    }
 }
 
 impl Api {
@@ -186,7 +200,7 @@ impl Api {
             .get::<TlsInfo>()
             .and_then(TlsInfo::peer_certificate)
             .context("pin")?;
-        ensure!(fingerprint(der) == pin, "pin");
+        ensure!(fingerprint(der) == pin, "mismatch");
         let http = client()
             .tls_built_in_root_certs(false)
             .add_root_certificate(Certificate::from_der(der)?)
@@ -199,7 +213,7 @@ impl Api {
             cookie: String::new(),
         };
         let (_, cookie) = api.post(json!({"op":"desktoplogin", "password":password}))?;
-        api.cookie = cookie.context("login")?;
+        api.cookie = cookie.context("server")?;
         trust
             .set_password(&api.pin)
             .map_err(|_| anyhow::anyhow!("vault"))?;
@@ -217,15 +231,7 @@ impl Api {
             req = req.header(header::COOKIE, &self.cookie);
         }
         let response = req.send().context("network")?;
-        match response.status() {
-            StatusCode::OK => (),
-            StatusCode::UNAUTHORIZED if !self.cookie.is_empty() => bail!("expired"),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
-                bail!("login")
-            }
-            StatusCode::UNPROCESSABLE_ENTITY => bail!("version"),
-            _ => bail!("server"),
-        }
+        check_response(response.status(), !self.cookie.is_empty())?;
         let cookie = response
             .headers()
             .get(header::SET_COOKIE)
@@ -367,6 +373,24 @@ impl Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sign_in_failures_have_distinct_recovery_actions() {
+        for (status, signed_in, reason) in [
+            (401, false, "login"),
+            (401, true, "expired"),
+            (403, false, "forbidden"),
+            (429, false, "limited"),
+            (422, false, "version"),
+            (422, true, "server"),
+        ] {
+            assert_eq!(
+                check_response(StatusCode::from_u16(status).unwrap(), signed_in)
+                    .unwrap_err()
+                    .to_string(),
+                reason
+            );
+        }
+    }
     #[test]
     fn pinned_login_and_cookie_roundtrip() {
         use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
@@ -538,6 +562,11 @@ mod tests {
             raw.state = state.into();
             assert!(raw.check_growth(2).is_err());
             split.state = state.into();
+            assert_eq!(
+                split.experimental_growth(),
+                matches!(state, "published" | "connected")
+            );
+            assert!(!raw.experimental_growth());
             assert_eq!(
                 split.check_growth(2).is_ok(),
                 matches!(state, "published" | "connected")

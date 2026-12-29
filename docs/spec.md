@@ -178,6 +178,10 @@ Use `snapshot` with `request` containing `id` and `action` (`create`, `verify`, 
 
 ## Optional Windows desktop preview
 
+Use a light, bilingual Windows workspace with fixed actions and scrollable fields at both 790 × 650 and 650 × 490 logical pixels. Start with the installer language when available, otherwise Korean. Remember the app language separately per user. Keep discovery candidates alongside manual entry and show the entire normalized fingerprint for comparison. Distinguish rejected credentials, access refusal, rate limiting and certificate mismatch.
+
+Reserve the inventory action column even for a 48-character disk name. Distinguish unknown local identity from a different assigned PC. Keep these details read-only and show the Windows disk number and online state only after checking the device. Allow copying connection identifiers, never passwords. Keep startup persistence visible during release. Permit editing the total before confirming growth and show the pre-growth device number when known. Mark an uncertain inventory stale and require a successful read before offering new disk operations. Do not replay writes.
+
 Both Windows executables use the same client binary with an embedded icon and a `requireAdministrator` manifest. Let Windows handle elevation before application startup. The per-user installer itself runs as the current user, offers English and Korean, remembers the language for removal and offers a desktop shortcut on the finish page. Do not overwrite a pre-existing desktop link.
 
 Advertise the management IPv4 address and configured HTTPS port via DNS-SD on the management interface only. Exclude loopback, disk metadata, credentials and certificate pins. Failure to advertise must not block service startup. Withdraw the advertisement on normal shutdown.

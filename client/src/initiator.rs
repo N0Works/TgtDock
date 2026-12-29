@@ -142,12 +142,23 @@ pub fn inspect(portal: SocketAddrV4, disk: &Disk) -> Result<Device> {
     serde_json::from_slice(&windows("inspect", portal, disk, "")?).context("identity")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Created,
+    Publish,
+    Discover,
+    Login,
+    Verify,
+    Register,
+}
+
 pub fn connect(
     api: &Api,
     portal: SocketAddrV4,
     disk: &Disk,
     entered: String,
     boot: bool,
+    progress: &dyn Fn(Step),
 ) -> Result<Device> {
     ensure!(local(portal)?.0 == disk.client, "identity");
     let secret = if entered.is_empty() {
@@ -162,17 +173,22 @@ pub fn connect(
     );
     api.dashboard()?.check(portal, disk, &disk.state)?;
     if disk.state == "offline" {
+        progress(Step::Publish);
         api.publish(disk.id)?;
     }
     api.dashboard()?.check(portal, disk, "published")?;
+    progress(Step::Discover);
     windows("discover", portal, disk, "")?;
+    progress(Step::Login);
     login(disk, portal, &secret)?;
+    progress(Step::Verify);
     api.remember(disk, &secret)?;
     // PnP enumeration can lag a successful login. Retry observations only.
     for _ in 0..4 {
         if let Ok(device) = inspect(portal, disk) {
             api.dashboard()?.check(portal, disk, "connected")?;
             return if boot && !device.persistent {
+                progress(Step::Register);
                 serde_json::from_slice(&windows("register", portal, disk, &device.session)?)
                     .context("identity")
             } else {
